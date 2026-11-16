@@ -17,6 +17,7 @@ battery-monitor|github|mamolinux/battery-monitor
 bat|github|sharkdp/bat
 beekeeper-studio|github|beekeeper-studio/beekeeper-studio
 beszel-agent|github|henrygd/beszel
+biopass|github|phucvinh57/biopass
 bitwarden|github|bitwarden/clients
 blockbench|github|JannisX11/blockbench
 bottom|github|ClementTsang/bottom
@@ -55,6 +56,7 @@ enteauth|github|ente-io/ente
 ente|github|ente-io/photos-desktop
 episteme-oss|github|Aryan-Raj3112/episteme
 episteme|github|Aryan-Raj3112/episteme
+equibop|github|Equicord/Equibop
 espanso-wayland|github|espanso/espanso
 espanso|github|espanso/espanso
 eversticky|github|itsmejoeeey/eversticky
@@ -82,6 +84,7 @@ ganttproject|github|bardsoftware/ganttproject
 gb-studio|github|chrismaltby/gb-studio
 gcm|github|git-ecosystem/git-credential-manager
 getnf|github|getnf/getnf
+ghost-downloader|github|XiaoYouChR/Ghost-Downloader-3
 gh|github|cli/cli
 git-delta|github|dandavison/delta
 github-desktop|github|shiftkey/desktop
@@ -109,6 +112,7 @@ input-remapper|github|sezanzeb/input-remapper
 insomnia|github|Kong/insomnia
 ipfs-desktop|github|ipfs/ipfs-desktop
 ipscan|github|angryip/ipscan
+iptvnator|github|4gray/iptvnator
 irccloud-desktop|github|irccloud/irccloud-desktop
 jabref|github|jabref/jabref
 jan|github|menloresearch/jan
@@ -131,6 +135,7 @@ libation|github|rmcrackan/Libation
 lightning|github|Mizerd/lightning
 limoji|github|GEROGIANNIS/limoji
 linux-assistant|github|Jean28518/linux-assistant
+lookout|github|gavindi/lookout
 lsd|github|Peltoche/lsd
 ludo|github|libretro/ludo
 lutris|github|lutris/lutris
@@ -157,6 +162,7 @@ musikcube|github|clangen/musikcube
 mypass|github|snoack/mypass
 naps2|github|cyanfish/naps2
 navidrome|github|navidrome/navidrome
+nectarlink|github|thtbee/nectarlink
 nekoray|github|MatsuriDayo/nekoray
 nemo-mediainfo-tab|github|linux-man/nemo-mediainfo-tab
 neo-htop|github|Abdenasser/neohtop
@@ -182,6 +188,7 @@ ov|github|noborus/ov
 p3x-onenote|github|patrikx3/onenote
 pandoc|github|jgm/pandoc
 paseo|github|getpaseo/paseo
+pdfcraft|github|storytold/pdfcraft
 pdfsam-basic|github|torakiki/pdfsam
 pdfsam-visual|github|torakiki/pdfsam-visual-public
 peazip|github|peazip/PeaZip
@@ -201,6 +208,7 @@ pulsar|github|pulsar-edit/pulsar
 pulse-sms|github|maplemedia/pulse-sms-desktop
 quarto|github|quarto-dev/quarto-cli
 quickgui|github|quickemu-project/quickgui
+r-clone-manager|github|Zarestia-Dev/rclone-manager
 r-quick-share|github|Martichou/rquickshare
 rambox|github|ramboxapp/download
 rapid-raw|github|CyberTimon/RapidRAW
@@ -215,6 +223,7 @@ sendworm|github|ubuntuegor/sendworm
 session-desktop|github|session-foundation/session-desktop
 sidra|github|wimpysworld/sidra
 simplenote|github|Automattic/simplenote-electron
+simplex|github|simplex-chat/simplex-chat
 siyuan|github|siyuan-note/siyuan
 slackdump|github|rusq/slackdump
 sleek|github|ransome1/sleek
@@ -233,6 +242,7 @@ suwayomi-server|github|Suwayomi/Suwayomi-Server
 syft|github|anchore/syft
 system-monitoring-center|github|hakandundar34coding/system-monitoring-center
 systemd-manager-tui|github|matheus-git/systemd-manager-tui
+t3code|github|pingdotgg/t3code
 tabby-terminal|github|Eugeny/tabby
 tailcat|github|tailscale/tailcat
 tapmap|github|olalie/tapmap
@@ -266,6 +276,7 @@ xpipe|github|xpipe-io/xpipe
 yazi|github|sxyazi/yazi
 youtube-music|github|th-ch/youtube-music
 ytdownloader|github|aandrew-me/ytDownloader
+zapfast|github|crmne/zapfast
 zapzap|github|rafatosta/zapzap
 zenith|github|bvaisvil/zenith
 zettlr|github|Zettlr/Zettlr
