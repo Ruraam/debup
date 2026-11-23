@@ -136,6 +136,7 @@ lightning|github|Mizerd/lightning
 limoji|github|GEROGIANNIS/limoji
 linux-assistant|github|Jean28518/linux-assistant
 lookout|github|gavindi/lookout
+lorenz|github|Chaos-Tic/Lorenz
 lsd|github|Peltoche/lsd
 ludo|github|libretro/ludo
 lutris|github|lutris/lutris
