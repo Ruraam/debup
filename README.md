@@ -177,3 +177,12 @@ Focused pull requests, reproducible bug reports and test cases are welcome. Incl
 **Built for Debian. Connected to upstream.** 🐧
 
 </div>
+
+## Related projects
+
+- [URAAM](https://github.com/Ruraam/Uraam) — Android ADB application management and debloating toolkit.
+- [Omnish](https://github.com/Ruraam/Omnish) — Lightweight terminal file manager and system console.
+- [ULPM](https://github.com/Ruraam/ulpm) — Rootless, sandboxed Linux application runtime and LPK package format.
+- [BubbleOS](https://github.com/Ruraam/Bubbleos) — Experimental immutable, atomic Linux operating system.
+- [BubbleWM](https://github.com/Ruraam/BubbleWM) — Native, lightweight Wayland compositor written in Rust.
+- [BubbleTerm](https://github.com/Ruraam/BubbleTerm) — Native Wayland terminal emulator written in Rust.
