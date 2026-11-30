@@ -10,6 +10,7 @@ appflowy|github|AppFlowy-IO/AppFlowy
 appimagelauncher|github|TheAssassin/AppImageLauncher
 aptakube|github|aptakube/aptakube
 aster-mail|github|Aster-Privacy/Aster-Mail
+asyar|github|Xoshbin/asyar
 authme|github|Levminer/authme
 azuredatastudio|github|microsoft/azuredatastudio
 balena-etcher|github|balena-io/etcher
@@ -19,6 +20,7 @@ beekeeper-studio|github|beekeeper-studio/beekeeper-studio
 beszel-agent|github|henrygd/beszel
 biopass|github|phucvinh57/biopass
 bitwarden|github|bitwarden/clients
+bleachbit|github|bleachbit/bleachbit
 blockbench|github|JannisX11/blockbench
 bottom|github|ClementTsang/bottom
 brisqi|github|Brisqi/releases
@@ -27,9 +29,12 @@ bruno|github|usebruno/bruno
 cable|github|magillos/Cable
 caddy|github|caddyserver/caddy
 caprine|github|sindresorhus/caprine
+cherrystudio|github|CherryHQ/cherry-studio
 chezmoi|github|twpayne/chezmoi
+cinny|github|cinnyapp/cinny-desktop
 clamav|github|Cisco-Talos/clamav
 codium|github|VSCodium/vscodium
+compress-o|github|codeforreal1/compressO
 cosign|github|sigstore/cosign
 cw-tail|github|lucagrulla/cw
 dash-beam|github|tonyantony300/dashbeam
@@ -94,12 +99,14 @@ goose|github|block/goose
 goreleaser-pro|github|goreleaser/goreleaser-pro
 goreleaser|github|goreleaser/goreleaser
 gotop|github|xxxserxxx/gotop
+gridcraft|github|storytold/gridcraft
 grype|github|anchore/grype
 g|github|Equationzhao/g
 handy|github|cjpais/Handy
 helmwave|github|helmwave/helmwave
 hermes-desktop|github|fathah/hermes-desktop
 heroic|github|Heroic-Games-Launcher/HeroicGamesLauncher
+httptoolkit|github|httptoolkit/httptoolkit-desktop
 hugo|github|gohugoio/hugo
 hydralauncher|github|hydralauncher/hydra
 hyper|github|vercel/hyper
@@ -120,9 +127,11 @@ jellyfin-media-player|github|jellyfin/jellyfin-media-player
 jexiftoolgui|github|hvdwolf/jExifToolGUI
 jitsi-meet-electron|github|jitsi/jitsi-meet-electron
 joplin|github|laurent22/joplin
+jtk|github|open-cli-collective/atlassian-cli
 jupyterlab-desktop|github|jupyterlab/jupyterlab-desktop
 k9s|github|derailed/k9s
 keymapper|github|houmain/keymapper
+komi-store|github|komi-store/komi-store
 koodo-reader|github|koodo-reader/koodo-reader
 koreader|github|koreader/koreader
 kse|github|kaikramer/keystore-explorer
@@ -134,6 +143,7 @@ lektra|github|dheerajshenoy/lektra
 libation|github|rmcrackan/Libation
 lightning|github|Mizerd/lightning
 limoji|github|GEROGIANNIS/limoji
+limusic|github|SimoHypers/limusic
 linux-assistant|github|Jean28518/linux-assistant
 lookout|github|gavindi/lookout
 lorenz|github|Chaos-Tic/Lorenz
@@ -150,6 +160,8 @@ meta-clean|github|Moresyl/metaclean
 minigalaxy|github|sharkwouter/minigalaxy
 minikube|github|kubernetes/minikube
 min|github|minbrowser/min
+misterdownloadmanager|github|anefzaoui/misterdownloadmanager
+mongodb-compass|github|mongodb-js/compass
 motrix|github|agalwood/Motrix
 mpdevil|github|SoongNoonien/mpdevil
 mpris-miniplayer|github|ChrisLauinger77/mpris-miniplayer
@@ -172,6 +184,7 @@ net.downloadhelper.coapp|github|aclap-dev/vdhcoapp
 nexis|github|s4solutionsllc/Nexis
 nextpad-plus-plus|github|nextpad-plus-plus/nextpad-plus-plus-linux
 nfpm|github|goreleaser/nfpm
+nicebucket|github|nicebucket-org/nicebucket
 notable|github|notable/notable
 nuclear|github|nukeop/nuclear
 numbat|github|sharkdp/numbat
@@ -183,6 +196,7 @@ onlyoffice-desktopeditors|github|ONLYOFFICE/DesktopEditors
 openaudible|github|openaudible/openaudible
 openboardview|github|OpenBoardView/OpenBoardView
 opencode|github|anomalyco/opencode
+openpets|github|OpenPetsHQ/openpets
 opentabletdriver|github|OpenTabletDriver/OpenTabletDriver
 os-agent|github|home-assistant/os-agent
 ov|github|noborus/ov
@@ -236,6 +250,7 @@ standard-notes|github|standardnotes/app
 starcal3|github|ilius/starcal
 steampipe|github|turbot/steampipe
 stirling-pdf|github|Stirling-Tools/Stirling-PDF
+stream-gui-rs|github|ChrisLauinger77/stream-gui-rs
 stream-sprout|github|wimpysworld/stream-sprout
 sunshine|github|LizardByte/Sunshine
 superproductivity|github|johannesjo/super-productivity
@@ -255,6 +270,7 @@ thorium-browser|github|Alex313031/Thorium
 tidal-hifi|github|Mastermindzh/tidal-hifi
 tinygo|github|tinygo-org/tinygo
 tlrc|github|tldr-pages/tlrc
+toe-rings|github|ChrisLauinger77/toerings
 topgrade|github|topgrade-rs/topgrade
 tribler|github|Tribler/tribler
 trilium|github|zadam/trilium
@@ -267,11 +283,13 @@ veracrypt|github|veracrypt/VeraCrypt
 vesktop|github|Vencord/Vesktop
 vfox|github|version-fox/vfox
 voxtype|github|peteonrails/voxtype
+vynody|github|axel10/vynody
 wasistlos|github|xeco23/WasIstLos
 wealthfolio|github|afadil/wealthfolio
 weylus|github|H-M-H/Weylus
 whalebird|github|h3poteto/whalebird-desktop
 winegui|github|winegui/WineGUI
+wordcraft|github|storytold/wordcraft
 xdm-app|github|subhra74/xdm
 xpipe|github|xpipe-io/xpipe
 yazi|github|sxyazi/yazi
