@@ -8,7 +8,7 @@
 
 **Découvrir · Inspecter · Installer · Suivre · Mettre à jour**
 
-Un gestionnaire de paquets léger en Bash qui relie les paquets Debian natifs aux fichiers `.deb` compatibles publiés sur GitHub.
+Un gestionnaire de paquets libre et léger pour Debian et Ubuntu, reliant APT aux paquets `.deb` compatibles publiés sur GitHub Releases.
 
 <p>
 <a href="https://github.com/Ruraam/debup/releases"><img src="https://img.shields.io/github/v/release/Ruraam/debup?style=for-the-badge&color=16a34a" alt="Dernière version"></a>
@@ -19,7 +19,9 @@ Un gestionnaire de paquets léger en Bash qui relie les paquets Debian natifs au
 
 [English](README.md) · [Français](README.fr.md) · [Español](README.es.md)
 
-**[📘 Guide utilisateur (FR)](docs/GUIDE_FR.md)** · **[🇬🇧 User guide](docs/USER_GUIDE.md)** · [Versions](https://github.com/Ruraam/debup/releases) · [Problèmes](https://github.com/Ruraam/debup/issues)
+**[📘 Guide utilisateur (FR)](docs/GUIDE_FR.md)** · **[🇬🇧 User guide](docs/USER_GUIDE.md)** · [Versions](https://github.com/Ruraam/debup/releases) · [Problèmes](https://github.com/Ruraam/debup/issues) · **[Guía en español](docs/GUIA_ES.md)**
+
+**[Télécharger la dernière version](https://github.com/Ruraam/debup/releases/latest) · [Installation](#-installation) · [Démarrage rapide](#-démarrage-rapide)**
 
 </div>
 
@@ -30,6 +32,15 @@ Un gestionnaire de paquets léger en Bash qui relie les paquets Debian natifs au
 L'écosystème Debian est fiable. GitHub Releases héberge des milliers de projets upstream. debup relie ces deux univers dans un workflow basé sur APT : découvrir les paquets compatibles, les inspecter, les installer nativement et suivre leurs mises à jour.
 
 > **Ce n'est pas un sandbox :** les paquets GitHub `.deb` sont installés comme des paquets natifs. Leurs scripts mainteneur peuvent s'exécuter avec les privilèges root.
+
+## APT et GitHub dans un même flux de travail
+
+| Objectif | Commande |
+|---|---|
+| Découvrir des paquets | `dbp search terminal` |
+| Inspecter un paquet upstream | `dbp inspect Ruraam/Uraam` |
+| Installer et suivre une release GitHub | `dbp install Ruraam/Uraam` |
+| Simuler les mises à jour | `dbp upgrade --dry-run` |
 
 ## ✨ Fonctionnalités
 
@@ -150,6 +161,7 @@ Consultez **[Sécurité, vérification et limites](docs/GUIDE_FR.md#inspection-e
 
 - **[Guide utilisateur et administrateur (FR)](docs/GUIDE_FR.md)**
 - **[User & administrator guide (EN)](docs/USER_GUIDE.md)**
+- **[Guía completa en español](docs/GUIA_ES.md)**
 - [Historique des versions](https://github.com/Ruraam/debup/releases)
 - [GitHub Actions](https://github.com/Ruraam/debup/actions)
 - [Signaler un problème](https://github.com/Ruraam/debup/issues)
@@ -168,6 +180,10 @@ debup cible Debian et les systèmes basés sur Ubuntu utilisant APT et dpkg. Le 
 
 Les pull requests ciblées, rapports de bugs reproductibles et cas de test sont les bienvenus. Indiquez la distribution, l'architecture, la version de debup et la commande/sortie exacte lors d'un signalement.
 
+## Soutenir debup
+
+Si debup vous est utile, vous pouvez attribuer une étoile au dépôt ou le partager avec les utilisateurs Debian et Ubuntu.
+
 ## 📄 Licence
 
 [GNU General Public License v3.0](LICENSE).
@@ -177,3 +193,9 @@ Les pull requests ciblées, rapports de bugs reproductibles et cas de test sont 
 **Conçu pour Debian. Connecté aux projets upstream.** 🐧
 
 </div>
+
+## Projets associés
+
+[URAAM](https://github.com/Ruraam/Uraam) · [Omnish](https://github.com/Ruraam/Omnish) · [ULPM](https://github.com/Ruraam/ulpm) · [BubbleOS](https://github.com/Ruraam/Bubbleos) · [BubbleWM](https://github.com/Ruraam/BubbleWM) · [BubbleTerm](https://github.com/Ruraam/BubbleTerm)
+
+[Ruraam Technologies](https://ruraam.github.io/?v=2)

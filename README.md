@@ -8,7 +8,7 @@
 
 **Discover · Inspect · Install · Track · Update**
 
-A lightweight Bash package manager connecting native Debian packages with compatible `.deb` releases from GitHub.
+A lightweight, open-source package manager for Debian and Ubuntu that connects APT with compatible `.deb` packages from GitHub Releases.
 
 <p>
 <a href="https://github.com/Ruraam/debup/releases"><img src="https://img.shields.io/github/v/release/Ruraam/debup?style=for-the-badge&color=16a34a" alt="Latest release"></a>
@@ -19,7 +19,9 @@ A lightweight Bash package manager connecting native Debian packages with compat
 
 [English](README.md) · [Français](README.fr.md) · [Español](README.es.md)
 
-**[📘 User guide](docs/USER_GUIDE.md)** · **[🇫🇷 Guide français](docs/GUIDE_FR.md)** · [Releases](https://github.com/Ruraam/debup/releases) · [Issues](https://github.com/Ruraam/debup/issues)
+**[📘 User guide](docs/USER_GUIDE.md)** · **[🇫🇷 Guide français](docs/GUIDE_FR.md)** · [Releases](https://github.com/Ruraam/debup/releases) · [Issues](https://github.com/Ruraam/debup/issues) · **[Guía en español](docs/GUIA_ES.md)**
+
+**[Download latest release](https://github.com/Ruraam/debup/releases/latest) · [Install](#-install) · [Quick start](#-quick-start)**
 
 </div>
 
@@ -30,6 +32,15 @@ A lightweight Bash package manager connecting native Debian packages with compat
 Debian's package ecosystem is dependable. GitHub Releases host thousands of upstream projects. debup brings both worlds into one APT-oriented workflow: discover compatible packages, inspect them, install them natively and track their updates.
 
 > **Not a sandbox:** GitHub `.deb` packages are installed as native system packages. Their maintainer scripts may run with root privileges.
+
+## APT and GitHub in one workflow
+
+| Your goal | Command |
+|---|---|
+| Discover packages | `dbp search terminal` |
+| Inspect an upstream package | `dbp inspect Ruraam/Uraam` |
+| Install and track a GitHub release | `dbp install Ruraam/Uraam` |
+| Preview updates | `dbp upgrade --dry-run` |
 
 ## ✨ Highlights
 
@@ -150,6 +161,7 @@ See **[Security, verification and limitations](docs/USER_GUIDE.md#package-inspec
 
 - **[Complete user & administrator guide (EN)](docs/USER_GUIDE.md)**
 - **[Guide utilisateur et administrateur (FR)](docs/GUIDE_FR.md)**
+- **[Guía completa en español](docs/GUIA_ES.md)**
 - [Release history](https://github.com/Ruraam/debup/releases)
 - [GitHub Actions](https://github.com/Ruraam/debup/actions)
 - [Issue tracker](https://github.com/Ruraam/debup/issues)
@@ -167,6 +179,10 @@ debup targets Debian and Ubuntu-based systems using APT and dpkg. The debup pack
 ## 🤝 Contributing
 
 Focused pull requests, reproducible bug reports and test cases are welcome. Include your distribution, architecture, debup version and exact command/output when reporting a problem.
+
+## Support debup
+
+If debup is useful, consider starring the repository or sharing it with Debian and Ubuntu users.
 
 ## 📄 License
 
