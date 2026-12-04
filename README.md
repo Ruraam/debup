@@ -73,6 +73,14 @@ curl -fsSL https://raw.githubusercontent.com/Ruraam/debup/main/installer.sh | ba
 
 The installer presents the available methods and validates the APT repository key fingerprint and release-package checksums. Review the installer and its trust prompts before running it.
 
+**Alternative installation via deb-get:**
+
+If you already use [deb-get](https://github.com/wimpysworld/deb-get), debup is available in its official catalogue ([integration PR #2209](https://github.com/wimpysworld/deb-get/pull/2209)).
+
+```bash
+deb-get install debup
+```
+
 **Upgrade via APT:**
 
 ```bash
