@@ -270,8 +270,10 @@ limoji|github|GEROGIANNIS/limoji
 limusic|github|SimoHypers/limusic
 linux-assistant|github|Jean28518/linux-assistant
 linwood-butterfly|github|LinwoodDev/Butterfly
+litefin|github|MoazSalem/litefin
 litestream|github|benbjohnson/litestream
 lla|github|chaqchase/lla
+localsr|github|HerRei/local-upscale
 logcli|github|grafana/loki
 lookout|github|gavindi/lookout
 lorenz|github|Chaos-Tic/Lorenz
@@ -437,6 +439,7 @@ rioterm|github|raphamorim/rio
 ripgrep|github|BurntSushi/ripgrep
 rocketchat|github|RocketChat/Rocket.Chat.Electron
 rpi-imager|github|raspberrypi/rpi-imager
+rtop|github|swedishembedded/rtop
 rubick|github|rubickCenter/rubick
 rustconn|github|totoshko88/RustConn
 rustdesk|github|rustdesk/rustdesk
