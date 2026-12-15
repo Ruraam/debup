@@ -97,5 +97,111 @@ expected=$'firefox - Transitional package for firefox-esr\nfirefox-esr - Mozilla
     exit 1
 }
 
-printf 'PASS: curated lookup, apt ranking and strict ordered multi-selection parsing
+# --- Search output rendering regressions (4.2.2 audit) ---
+DBP_FILE="${ROOT_DIR}/debup-pkg/usr/local/bin/dbp"
+
+# Color variables must hold a bare ESC sequence, never a literal leading
+# '=' (the 4.2.2 'BOLD==...' typo sprayed '=' through every output line),
+# and TERM=dumb / NO_COLOR must disable them.
+color_block="${TEST_DIR}/colors.sh"
+awk '/^BOLD=/ { capture=1 } capture { print } capture && /^fi$/ { exit }' "$DBP_FILE" > "$color_block"
+[[ -s "$color_block" ]] || {
+    printf 'FAIL: could not extract the production color assignments\n' >&2
+    exit 1
+}
+(
+    TERM=xterm-256color
+    export TERM
+    unset NO_COLOR || true
+    # shellcheck source=/dev/null
+    source "$color_block"
+    [[ "$BOLD" == $'\033'* && "$BOLD" != "="* ]] || {
+        printf 'FAIL: BOLD does not start with a bare ESC: %q\n' "$BOLD" >&2
+        exit 1
+    }
+    [[ "$NC" == $'\033'* ]] || {
+        printf 'FAIL: NC does not start with a bare ESC: %q\n' "$NC" >&2
+        exit 1
+    }
+)
+(
+    TERM=dumb
+    export TERM
+    unset NO_COLOR || true
+    # shellcheck source=/dev/null
+    source "$color_block"
+    [[ -z "$BOLD$RED$GREEN$YELLOW$BLUE$CYAN$GRAY$MAGENTA$NC" ]] || {
+        printf 'FAIL: TERM=dumb must disable all colors\n' >&2
+        exit 1
+    }
+)
+(
+    NO_COLOR=1
+    TERM=xterm-256color
+    export NO_COLOR TERM
+    # shellcheck source=/dev/null
+    source "$color_block"
+    [[ -z "$BOLD$NC" ]] || {
+        printf 'FAIL: NO_COLOR must disable colors\n' >&2
+        exit 1
+    }
+)
+
+# The description sanitizer extracted from production must replace only
+# control characters with spaces and preserve every other character. The
+# previous [\u0000-\u001F\u007F] class blanked most of each description
+# with jq 1.7 (Debian), leaving unreadable sparse fragments.
+sanitize_call="$(grep -o 'gsub("[^"]*"; " ")' "$DBP_FILE" | head -n 1)"
+[[ "$sanitize_call" == 'gsub("[[:cntrl:]]"; " ")' ]] || {
+    printf 'FAIL: unexpected description sanitization in production: %s\n' "$sanitize_call" >&2
+    exit 1
+}
+sanitize_filter="\$d | ${sanitize_call}"
+sample="$(printf 'Lightweight, rootless\tzero\001daemon\007sandboxed applications/read-only OS runtime for all Linux distributions.')"
+cleaned="$(jq -n -r --arg d "$sample" "$sanitize_filter")"
+expected='Lightweight, rootless zero daemon sandboxed applications/read-only OS runtime for all Linux distributions.'
+[[ "$cleaned" == "$expected" ]] || {
+    printf 'FAIL: description sanitizer altered printable text\nExpected: %s\nActual:   %s\n' "$expected" "$cleaned" >&2
+    exit 1
+}
+
+# Display truncation must count Unicode codepoints, not bytes, even under
+# the C locale (where bash substring expansion would split characters).
+truncate_file="${TEST_DIR}/truncate_for_display.sh"
+awk '/^truncate_for_display\(\) \{/ { capture=1 } capture { print } capture && /^\}$/ { exit }' "$DBP_FILE" > "$truncate_file"
+[[ -s "$truncate_file" ]] || {
+    printf 'FAIL: could not extract truncate_for_display from production\n' >&2
+    exit 1
+}
+# shellcheck source=/dev/null
+source "$truncate_file"
+long_text='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+-=[]{};:,.<>/?'
+actual="$(truncate_for_display "$long_text" 70)"
+[[ "$actual" == "${long_text:0:70}" ]] || {
+    printf 'FAIL: ASCII truncation changed: %s\n' "$actual" >&2
+    exit 1
+}
+unicode_text='abc🖥def酷炫的ghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+actual="$(LC_ALL=C truncate_for_display "$unicode_text" 70)"
+expected="$(jq -n -r --arg t "$unicode_text" '$t[0:70]')"
+[[ "$actual" == "$expected" ]] || {
+    printf 'FAIL: C-locale truncation split a multibyte character\nExpected: %s\nActual:   %s\n' "$expected" "$actual" >&2
+    exit 1
+}
+[[ "$(printf '%s' "$actual" | jq -R 'length')" == '70' ]] || {
+    printf 'FAIL: truncated text is not 70 codepoints: %s\n' "$actual" >&2
+    exit 1
+}
+[[ "$(truncate_for_display 'short' 70)" == 'short' ]] || {
+    printf 'FAIL: short text was altered by truncation\n' >&2
+    exit 1
+}
+raw_text="$(printf 'abcd\xff\xfeefghij')"
+actual="$(truncate_for_display "$raw_text" 5)"
+[[ "$(printf '%s' "$actual" | jq -R 'length')" == '5' && "$actual" == abcd* ]] || {
+    printf 'FAIL: invalid UTF-8 was not replaced safely by truncation\n' >&2
+    exit 1
+}
+
+printf 'PASS: curated lookup, apt ranking, strict ordered multi-selection parsing, and search output rendering
 '
