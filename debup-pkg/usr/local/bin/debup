@@ -2481,15 +2481,17 @@ debup_tx_build_github_install_plan() {
     fingerprint="$simulate_sha"
     local source_from="none"
     [[ -n "$old_version" ]] && source_from="installed"
+    local asset_size=""
+    asset_size="$(jq -r --arg n "$chosen" '[.assets[] | select(.name == $n) | .size][0] // empty' <<< "$release_json")"
     TXN_PLAN_JSON="$(jq -cn --arg transaction_id "$TXN_ID" --arg package "$deb_pkg" --arg repo "$repo_path" \
         --arg source_from "$source_from" --arg source_to "github" --arg version_from "$old_version" \
         --arg version_to "$deb_version" --arg tag "$latest_tag" --arg asset "$chosen" \
         --arg deb_sha256 "$deb_sha" --arg simulate_sha256 "$simulate_sha" --arg fingerprint "$fingerprint" \
-        --arg expected_package "$expected_pkg" \
+        --arg expected_package "$expected_pkg" --argjson size_bytes "$(json_number_or_null "$asset_size")" \
         '{transaction_id: $transaction_id, action: "install", package: $package, repo: $repo,
           source_from: $source_from, source_to: $source_to,
           version_from: (if $version_from == "" then null else $version_from end),
-          version_to: $version_to, tag: $tag, asset: $asset, deb_sha256: $deb_sha256,
+          version_to: $version_to, tag: $tag, asset: $asset, deb_sha256: $deb_sha256, size_bytes: $size_bytes,
           simulate_sha256: $simulate_sha256, fingerprint: $fingerprint,
           expected_package: (if $expected_package == "" then null else $expected_package end)}')"
     debup_tx_write_plan "$TXN_PLAN_JSON" || { TXN_ERROR="unable to persist the transaction plan"; TXN_ERROR_CODE="internal"; return 1; }
