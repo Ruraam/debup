@@ -1,5 +1,5 @@
 Package: debup
-Version: 4.1.0
+Version: 4.2.3
 Section: utils
 Priority: optional
 Architecture: all
