@@ -144,6 +144,9 @@ case "$url" in
             emit '{"id":222,"tag_name":"v1.2.4","assets":[{"name":"termscp_1.2.4-1_arm64.deb","size":777,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.4/termscp_1.2.4-1_arm64.deb"},{"name":"termscp_1.2.4-1_arm64.deb.sha256","size":90,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.4/termscp_1.2.4-1_arm64.deb.sha256"},{"name":"termscp_1.2.4-1_amd64.deb","size":778,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.4/termscp_1.2.4-1_amd64.deb"},{"name":"termscp_1.2.4-1_amd64.deb.sha256","size":90,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.4/termscp_1.2.4-1_amd64.deb.sha256"},{"name":"termscp_1.2.4-1_armhf.deb","size":779,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.4/termscp_1.2.4-1_armhf.deb"},{"name":"termscp_1.2.4-1_armhf.deb.sha256","size":90,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.4/termscp_1.2.4-1_armhf.deb.sha256"}]}' 200
         fi
         ;;
+    *api.github.com/repos/veeso/termscp/releases/tags/v1.2.3-1*)
+        emit '{"id":221,"tag_name":"v1.2.3-1","assets":[{"name":"termscp_1.2.3-1_arm64.deb","size":776,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.3-1/termscp_1.2.3-1_arm64.deb"}]}' 200
+        ;;
     *api.github.com/repos/Ruraam/debup/releases/latest*)
         emit '{"id":333,"tag_name":"v4.2.3","assets":[{"name":"debup_4.2.3_all.deb","size":39820,"browser_download_url":"https://github.com/Ruraam/debup/releases/download/v4.2.3/debup_4.2.3_all.deb"}]}' 200
         ;;
@@ -173,6 +176,7 @@ run_json() {
     reset_cache
     set +e
     env -i PATH="$TEST_DIR/fakebin:/usr/bin:/bin" HOME="$TEST_DIR/home" CURL_LOG="$CURL_LOG" \
+        DEBUP_HISTORY_FILE="$TEST_DIR/history.jsonl" DEBUP_PLAN_DIR="$TEST_DIR/plans" \
         FAKE_403_REPO="${FAKE_403_REPO:-}" GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" </dev/null
     JSON_RC=$?
@@ -255,6 +259,38 @@ jq_assert '.quota.remaining == 4999 and .quota.limit == 5000 and .network_ok == 
 jq_assert '.github_tracked.count == 2' "stats tracked count"
 catalog_lines="$(wc -l < "$TEST_DIR/tree/usr/local/share/debup/curated_db.txt" | tr -d ' ')"
 jq_assert ".catalog.entries == $catalog_lines" "stats catalog entries"
+
+# --- history / doctor / undo ---------------------------------------------------------
+run_json --json history
+[[ "$JSON_RC" -eq 0 ]] || fail "empty history exit code"
+jq_assert '.entries | length == 0' "empty history"
+
+cat > "$TEST_DIR/history.jsonl" <<'HISTORY'
+{"id":1,"time":"2026-12-15T10:00:00Z","action":"install","package":"bash","repo":null,"source":"apt","old_version":null,"new_version":"5.2.37-2+b10","success":true,"error":null}
+{"id":2,"time":"2026-12-15T11:00:00Z","action":"update","package":"termscp","repo":"veeso/termscp","source":"github","old_version":"1.2.3-1","new_version":"1.2.4-1","success":true,"error":null}
+{"id":3,"time":"2026-12-15T12:00:00Z","action":"remove","package":"extras","repo":null,"source":"apt","old_version":"1.0","new_version":null,"success":false,"error":"apt_purge_failed"}
+HISTORY
+
+run_json --json history
+jq_assert '.entries | length == 3' "history entries"
+run_json --json history --limit 2
+jq_assert '(.entries | length == 2) and (.entries[0].id == 2)' "history limit"
+run_json --json history show 1
+jq_assert '.entry.package == "bash" and .entry.action == "install"' "history show by id"
+run_json --json history show
+jq_assert '.entry.id == 3 and .entry.success == false' "history show last"
+
+run_json --json undo --dry-run
+[[ "$JSON_RC" -eq 0 ]] || fail "undo dry-run exit code"
+jq_assert '.proposal.package == "termscp" and .proposal.repo == "veeso/termscp" and .proposal.tag == "v1.2.3-1" and .proposal.from_version == "1.2.3-1"' "undo proposal"
+run_json --json undo
+[[ "$JSON_RC" -eq 2 ]] || fail "undo without dry-run exit code $JSON_RC"
+
+run_json --json doctor
+[[ "$JSON_RC" -eq 0 ]] || fail "doctor exit code"
+jq_assert '[.checks[].name] | index("dpkg_audit") != null and index("sources_list") != null and index("catalog") != null and index("history") != null' "doctor checks present"
+jq_assert '.checks[] | select(.name == "github_api") | .detail | contains("4999")' "doctor quota detail"
+jq_assert '.checks[] | select(.name == "history") | .detail | contains("apt_purge_failed")' "doctor history failure detail"
 
 # --- unsupported command ------------------------------------------------------------
 run_json --json install foo
