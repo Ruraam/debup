@@ -1801,15 +1801,33 @@ debup_search_json() {
         local first_error=""
         local skipped_incompatible=0
         local generic_valid=0
+        local pf_dir=""
+        pf_dir="$(mktemp -d "${TEMP_DIR}/debup-pf.XXXXXX")"
+        local pf_idx=0
+        for candidate_repo in "${cand_repos[@]}"; do
+            (
+                fetch_github_api "repos/${candidate_repo}/releases/latest" 10 > "${pf_dir}/${pf_idx}.json" 2> "${pf_dir}/${pf_idx}.err"
+                printf '%s' "$?" > "${pf_dir}/${pf_idx}.rc"
+            ) &
+            pf_idx=$((pf_idx + 1))
+            while [[ "$(jobs -rp | wc -l)" -ge 4 ]]; do
+                wait -n 2>/dev/null || wait
+            done
+        done
+        wait
         local idx=0
         for candidate_repo in "${cand_repos[@]}"; do
             local cand_kind="${cand_kinds[$idx]}"
             local cand_name="${cand_names[$idx]}"
             local cand_desc="${cand_descs[$idx]}"
+            local err_file2="${pf_dir}/${idx}.err"
+            local check_release="" fetch_status=0
+            fetch_status="$(cat "${pf_dir}/${idx}.rc" 2>/dev/null)"
+            [[ "$fetch_status" =~ ^[0-9]+$ ]] || fetch_status=1
+            if [[ "$fetch_status" -eq 0 ]]; then
+                check_release="$(cat "${pf_dir}/${idx}.json")"
+            fi
             idx=$((idx + 1))
-            local err_file2="" check_release="" fetch_status=0
-            err_file2="$(mktemp "${TEMP_DIR}/debup-json-fetch.XXXXXX")"
-            check_release="$(fetch_github_api "repos/${candidate_repo}/releases/latest" 10 2>"$err_file2")" || fetch_status=$?
             if [[ "$fetch_status" -ne 0 ]]; then
                 if [[ "$fetch_status" -ne "$DEBUP_GITHUB_NOT_FOUND_RC" ]]; then
                     complete=false
@@ -1818,10 +1836,8 @@ debup_search_json() {
                         [[ -n "$first_error" ]] || first_error="GitHub API request failed for $candidate_repo"
                     fi
                 fi
-                rm -f -- "$err_file2"
                 continue
             fi
-            rm -f -- "$err_file2"
             if ! jq -e 'type == "object" and (.id | type == "number" and . > 0) and (.tag_name | type == "string" and length > 0 and (test("[[:cntrl:]]") | not)) and (.assets | type == "array")' >/dev/null 2>&1 <<< "$check_release"; then
                 complete=false
                 [[ -n "$first_error" ]] || first_error="invalid release metadata for $candidate_repo"
@@ -1877,6 +1893,7 @@ debup_search_json() {
         if [[ -n "$first_error" ]]; then
             debup_json_error "github" "$first_error"
         fi
+        rm -rf -- "$pf_dir"
     fi
 
     local results_json="[]" errors_json="[]"
