@@ -68,6 +68,14 @@ fi
 # shellcheck source=/dev/null
 source "$JSON_HELPER"
 
+HISTORY_HELPER="${SCRIPT_DIR}/../share/debup/history.sh"
+if [ ! -r "$HISTORY_HELPER" ]; then
+    printf 'Required history helper is missing: %s\n' "$HISTORY_HELPER" >&2
+    exit 1
+fi
+# shellcheck source=/dev/null
+source "$HISTORY_HELPER"
+
 declare -A DEBUP_PROTECTED=()
 
 CONF_DIR="/etc/debup"
@@ -333,6 +341,7 @@ run_apt_styled() {
 
 DRY_RUN=false
 JSON_MODE=false
+SEARCH_STREAM=false
 filtered_args=()
 for arg in "$@"; do
     case "$arg" in
@@ -341,6 +350,10 @@ for arg in "$@"; do
             ;;
         --json)
             JSON_MODE=true
+            ;;
+        --jsonl)
+            JSON_MODE=true
+            SEARCH_STREAM=true
             ;;
         *)
             filtered_args+=("$arg")
@@ -1593,7 +1606,9 @@ debup_json_state_actions() {
 }
 
 debup_json_emit() {
-    jq -cn --arg name "$1" --arg description "$2" --arg source "$3" --arg repo "$4" \
+    SEARCH_EMITTED=$(( ${SEARCH_EMITTED:-0} + 1 ))
+    local entry_json=""
+    entry_json="$(jq -cn --arg name "$1" --arg description "$2" --arg source "$3" --arg repo "$4" \
         --arg version_available "$5" --arg version_installed "$6" --arg architecture "$7" \
         --argjson compatible "$(json_bool "$8")" --argjson size_bytes "$(json_number_or_null "$9")" \
         --arg state "${10}" --argjson protected "$(json_bool "${11}")" \
@@ -1604,7 +1619,17 @@ debup_json_emit() {
           version_installed: (if $version_installed == "" then null else $version_installed end),
           architecture: (if $architecture == "" then null else $architecture end),
           compatible: $compatible, size_bytes: $size_bytes, state: $state,
-          protected: $protected, actions: $actions, limitations: $limitations}' >> "$DEBUP_JSON_RESULTS_FILE"
+          protected: $protected, actions: $actions, limitations: $limitations}')"
+    if [[ "$SEARCH_STREAM" == "true" ]]; then
+        jq -cn --argjson entry "$entry_json" '{event: "entry", entry: $entry}'
+    else
+        printf '%s\n' "$entry_json" >> "$DEBUP_JSON_RESULTS_FILE"
+    fi
+}
+
+debup_search_stream_event() {
+    [[ "$SEARCH_STREAM" == "true" ]] || return 0
+    jq -cn --arg stage "$1" '{event: "stage", stage: $stage}'
 }
 
 debup_json_error() {
@@ -1652,7 +1677,9 @@ debup_search_json() {
     : > "$DEBUP_JSON_RESULTS_FILE"
     : > "$DEBUP_JSON_ERRORS_FILE"
     local complete=true
+    SEARCH_EMITTED=0
     debup_json_load_protected
+    debup_search_stream_event "apt"
     local system_arch=""
     system_arch="$(dpkg --print-architecture 2>/dev/null)"
 
@@ -1713,22 +1740,6 @@ debup_search_json() {
                     [[ -n "$meta_name" ]] && apt_versions["$meta_name"]="$meta_value"
                 done < "$tmp_meta"
                 : > "$tmp_meta"
-                apt-cache show --no-all-versions "${apt_names[@]}" 2>/dev/null | awk '
-                    /^Package: / { pkg = substr($0, 10) }
-                    /^Architecture: / { arch = substr($0, 15) }
-                    /^Size: / { size = substr($0, 7) }
-                    /^Version: / { ver = substr($0, 10) }
-                    /^$/ { if (pkg != "") print pkg "\t" arch "\t" size "\t" ver; pkg = ""; arch = ""; size = ""; ver = "" }
-                    END { if (pkg != "") print pkg "\t" arch "\t" size "\t" ver }
-                ' > "$tmp_meta"
-                local -A apt_show_ver=()
-                local meta_arch meta_size meta_ver
-                while IFS=$'\t' read -r meta_name meta_arch meta_size meta_ver; do
-                    [[ -n "$meta_name" ]] || continue
-                    apt_show_arch["$meta_name"]="$meta_arch"
-                    apt_show_size["$meta_name"]="$meta_size"
-                    apt_show_ver["$meta_name"]="$meta_ver"
-                done < "$tmp_meta"
                 : > "$tmp_meta"
                 dpkg-query -W -f='${Package}\t${Version}\n' "${apt_names[@]}" 2>/dev/null > "$tmp_meta" || true
                 while IFS=$'\t' read -r meta_name meta_value; do
@@ -1737,7 +1748,7 @@ debup_search_json() {
                 local -a repo_diff_specs=()
                 local diff_name
                 for diff_name in "${apt_names[@]}"; do
-                    if [[ -n "${apt_versions[$diff_name]:-}" && "${apt_versions[$diff_name]}" != "${apt_show_ver[$diff_name]:-}" ]]; then
+                    if [[ -n "${apt_versions[$diff_name]:-}" && "${apt_versions[$diff_name]}" != "${apt_installed_map[$diff_name]:-}" ]]; then
                         repo_diff_specs+=("$diff_name=${apt_versions[$diff_name]}")
                     fi
                 done
@@ -1747,15 +1758,14 @@ debup_search_json() {
                         /^Package: / { pkg = substr($0, 10) }
                         /^Architecture: / { arch = substr($0, 15) }
                         /^Size: / { size = substr($0, 7) }
-                        /^Version: / { ver = substr($0, 10) }
-                        /^$/ { if (pkg != "") print pkg "\t" arch "\t" size "\t" ver; pkg = ""; arch = ""; size = ""; ver = "" }
-                        END { if (pkg != "") print pkg "\t" arch "\t" size "\t" ver }
+                        /^$/ { if (pkg != "") print pkg "\t" arch "\t" size; pkg = ""; arch = ""; size = "" }
+                        END { if (pkg != "") print pkg "\t" arch "\t" size }
                     ' > "$tmp_meta"
-                    while IFS=$'\t' read -r meta_name meta_arch meta_size meta_ver; do
+                    local meta_arch meta_size
+                    while IFS=$'\t' read -r meta_name meta_arch meta_size; do
                         [[ -n "$meta_name" ]] || continue
                         apt_show_arch["$meta_name"]="$meta_arch"
                         apt_show_size["$meta_name"]="$meta_size"
-                        apt_show_ver["$meta_name"]="$meta_ver"
                     done < "$tmp_meta"
                 fi
                 rm -f -- "$tmp_meta"
@@ -1848,6 +1858,7 @@ debup_search_json() {
         local first_error=""
         local skipped_incompatible=0
         local generic_valid=0
+        debup_search_stream_event "github"
         local pf_dir=""
         pf_dir="$(mktemp -d "${TEMP_DIR}/debup-pf.XXXXXX")"
         local pf_idx=0
@@ -1950,10 +1961,17 @@ debup_search_json() {
     [[ "$complete" == "true" ]] && complete_json=true
     local skipped_count=0
     [[ -v skipped_incompatible ]] && skipped_count="$skipped_incompatible"
-    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg query "$query" --arg src "$src_filter" \
-        --argjson results "$results_json" --argjson errors "$errors_json" \
-        --argjson complete "$complete_json" --argjson skipped_incompatible "$skipped_count" \
-        '{schema: $schema, command: "search", query: $query, source: $src, results: $results, errors: $errors, complete: $complete, skipped_incompatible: $skipped_incompatible}'
+    if [[ "$SEARCH_STREAM" == "true" ]]; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg query "$query" --arg src "$src_filter" \
+            --argjson results_count "${SEARCH_EMITTED:-0}" --argjson errors "$errors_json" \
+            --argjson complete "$complete_json" --argjson skipped_incompatible "$skipped_count" \
+            '{schema: $schema, command: "search", query: $query, source: $src, streamed: true, results_count: $results_count, errors: $errors, complete: $complete, skipped_incompatible: $skipped_incompatible}'
+    else
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg query "$query" --arg src "$src_filter" \
+            --argjson results "$results_json" --argjson errors "$errors_json" \
+            --argjson complete "$complete_json" --argjson skipped_incompatible "$skipped_count" \
+            '{schema: $schema, command: "search", query: $query, source: $src, results: $results, errors: $errors, complete: $complete, skipped_incompatible: $skipped_incompatible}'
+    fi
     rm -f -- "$DEBUP_JSON_RESULTS_FILE" "$DEBUP_JSON_ERRORS_FILE"
     [[ "$complete" == "true" ]]
 }
@@ -2258,6 +2276,7 @@ debup_stats_json() {
 }
 
 debup_tx_event() {
+    [[ "$JSON_MODE" == "true" ]] || return 0
     jq -cn --arg stage "$1" --arg transaction_id "${TXN_ID:-}" \
         '{event: "stage", stage: $stage, transaction_id: (if $transaction_id == "" then null else $transaction_id end)}'
 }
@@ -2321,7 +2340,7 @@ debup_tx_plan_envelope() {
 }
 
 debup_tx_build_github_install_plan() {
-    local repo_target="$1" expected_pkg="${2:-}"
+    local repo_target="$1" expected_pkg="${2:-}" allow_downgrade="${3:-false}"
     TXN_ID="$(debup_tx_new_id)"
     debup_tx_event "resolving"
     local tag="" repo_path=""
@@ -2428,7 +2447,7 @@ debup_tx_build_github_install_plan() {
     fi
     local old_version=""
     old_version="$(debup_json_installed_version "$deb_pkg")"
-    if [[ -n "$old_version" ]] && dpkg --compare-versions "$old_version" ge "$deb_version" 2>/dev/null; then
+    if [[ "$allow_downgrade" != "true" && -n "$old_version" ]] && dpkg --compare-versions "$old_version" ge "$deb_version" 2>/dev/null; then
         TXN_ERROR="package $deb_pkg $old_version is already installed at or above $deb_version"
         TXN_ERROR_CODE="already_up_to_date"
         rm -f -- "$staged_tmp"
@@ -3236,369 +3255,6 @@ debup_catalog_json_cmd() {
     entries_json="$(debup_catalog_entries_json "$limit")"
     jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson entries "$entries_json" \
         '{schema: $schema, command: "catalog", entries: $entries, errors: [], complete: true}'
-}
-
-debup_history_log() {
-    local action="$1" package_name="$2" repo="$3" source="$4" old_version="$5" new_version="$6" success="$7" error="$8"
-    if [[ -z "$source" ]]; then
-        if [[ -n "$repo" ]]; then
-            source="github"
-        else
-            source="apt"
-        fi
-    fi
-    local dir=""
-    dir="$(dirname "$HISTORY_FILE")"
-    if [[ ! -d "$dir" ]]; then
-        $ELEVATE mkdir -p "$dir" >/dev/null 2>&1 || return 0
-    fi
-    local id=1
-    if [[ -f "$HISTORY_FILE" ]]; then
-        id=$(( $(wc -l < "$HISTORY_FILE") + 1 ))
-    fi
-    local ts=""
-    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
-    jq -cn --argjson id "$id" --arg time "$ts" --arg action "$action" --arg package "$package_name" \
-        --arg repo "$repo" --arg source "$source" --arg old "$old_version" --arg new "$new_version" \
-        --argjson success "$(json_bool "$success")" --arg error "$error" \
-        '{id: $id, time: $time, action: $action, package: $package,
-          repo: (if $repo == "" then null else $repo end), source: $source,
-          old_version: (if $old == "" then null else $old end),
-          new_version: (if $new == "" then null else $new end),
-          success: $success, error: (if $error == "" then null else $error end)}' \
-        | $ELEVATE tee -a "$HISTORY_FILE" >/dev/null 2>&1 || true
-}
-
-debup_history_entries_json() {
-    if [[ ! -f "$HISTORY_FILE" ]]; then
-        printf '[]'
-        return 0
-    fi
-    jq -R -s -c 'split("\n") | map(select(length > 0) | try fromjson catch empty)' "$HISTORY_FILE" 2>/dev/null || printf '[]'
-}
-
-debup_history_parse_args() {
-    HISTORY_MODE="list"
-    HISTORY_LIMIT=20
-    HISTORY_ID=""
-    local prev=""
-    local arg
-    for arg in "$@"; do
-        if [[ "$prev" == "--limit" ]]; then
-            HISTORY_LIMIT="$arg"
-            prev=""
-            continue
-        fi
-        case "$arg" in
-            show) HISTORY_MODE="show" ;;
-            --limit) prev="--limit" ;;
-            --limit=*) HISTORY_LIMIT="${arg#--limit=}" ;;
-            ''|*[!0-9]*)
-                HISTORY_MODE="invalid"
-                ;;
-            *)
-                HISTORY_MODE="show"
-                HISTORY_ID="$arg"
-                ;;
-        esac
-    done
-    [[ "$HISTORY_LIMIT" =~ ^[0-9]+$ ]] || HISTORY_MODE="invalid"
-    [[ "$prev" != "--limit" ]] || HISTORY_MODE="invalid"
-}
-
-debup_history_text() {
-    debup_history_parse_args "$@"
-    if [[ "$HISTORY_MODE" == "invalid" ]]; then
-        echo -e "${RED}Usage: dbp history [show [<id>]] [--limit <n>]${NC}" >&2
-        return 2
-    fi
-    if [[ ! -f "$HISTORY_FILE" ]]; then
-        echo -e "${YELLOW}No transaction history yet.${NC}"
-        return 0
-    fi
-    if [[ "$HISTORY_MODE" == "show" ]]; then
-        local entry=""
-        if [[ -n "$HISTORY_ID" ]]; then
-            entry="$(jq -R -s -c --argjson want "$HISTORY_ID" 'split("\n") | map(select(length > 0) | try fromjson catch empty) | map(select(.id == $want)) | last // empty' "$HISTORY_FILE" 2>/dev/null)"
-        else
-            entry="$(jq -R -s -c 'split("\n") | map(select(length > 0) | try fromjson catch empty) | last // empty' "$HISTORY_FILE" 2>/dev/null)"
-        fi
-        if [[ -z "$entry" ]]; then
-            echo -e "${RED}No history entry found.${NC}" >&2
-            return 1
-        fi
-        printf '%s\n' "$entry" | jq '.'
-        return 0
-    fi
-    echo -e "${BLUE}---------------------------------------${NC}"
-    printf "${BLUE}::${NC} ${BOLD}Transaction history${NC}\n"
-    jq -R -r --argjson limit "$HISTORY_LIMIT" '
-        split("\n") | map(select(length > 0) | try fromjson catch empty) | .[-$limit:][] |
-        "#\(.id) \(.time // "?") \(.action) \(.package) \(.old_version // "-") -> \(.new_version // "-") [\(if .success then "ok" else "FAILED" end)]"
-    ' "$HISTORY_FILE" 2>/dev/null || echo "History file is unreadable."
-    echo -e "${BLUE}---------------------------------------${NC}"
-}
-
-debup_history_json() {
-    debup_history_parse_args "$@"
-    if [[ "$HISTORY_MODE" == "invalid" ]]; then
-        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
-            '{schema: $schema, command: "history", entries: [], entry: null, errors: [{source: "usage", message: "usage: history [show [<id>]] [--limit <n>]"}], complete: false}'
-        return 2
-    fi
-    local all_entries="[]"
-    all_entries="$(debup_history_entries_json)"
-    if [[ "$HISTORY_MODE" == "show" ]]; then
-        local entry_json="null"
-        if [[ -n "$HISTORY_ID" ]]; then
-            entry_json="$(jq -c --argjson want "$HISTORY_ID" 'map(select(.id == $want)) | last // null' <<< "$all_entries")"
-        else
-            entry_json="$(jq -c 'last // null' <<< "$all_entries")"
-        fi
-        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson entry "$entry_json" \
-            '{schema: $schema, command: "history", entry: $entry, entries: [], errors: [], complete: true}'
-        if [[ "$entry_json" == "null" ]]; then
-            return 1
-        fi
-        return 0
-    fi
-    local entry_count=0 start_index=0
-    entry_count="$(jq 'length' <<< "$all_entries")"
-    if [[ "$entry_count" =~ ^[0-9]+$ ]] && [[ "$entry_count" -gt "$HISTORY_LIMIT" ]]; then
-        start_index=$((entry_count - HISTORY_LIMIT))
-    fi
-    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson all "$all_entries" --argjson start "$start_index" \
-        '{schema: $schema, command: "history", entry: null, entries: ($all | to_entries | map(select(.key >= $start) | .value)), errors: [], complete: true}'
-}
-
-debup_doctor_collect() {
-    DEBUP_DOCTOR_FILE="$(mktemp "${TEMP_DIR}/debup-doctor.XXXXXX")" || return 1
-    : > "$DEBUP_DOCTOR_FILE"
-    local check_name="" check_status="" check_detail=""
-    local audit_out=""
-    audit_out="$(dpkg --audit 2>/dev/null)"
-    if [[ -z "$audit_out" ]]; then
-        check_name="dpkg_audit"; check_status="ok"; check_detail="no problems reported by dpkg --audit"
-    else
-        check_name="dpkg_audit"; check_status="fail"
-        check_detail="$(printf '%s\n' "$audit_out" | head -n 1)"
-    fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    local half_count=""
-    half_count="$(dpkg-query -W -f='${Status}\n' 2>/dev/null | grep -cE 'half-configured|unpacked' || true)"
-    if [[ "$half_count" =~ ^[0-9]+$ && "$half_count" -gt 0 ]]; then
-        check_name="half_configured"; check_status="fail"; check_detail="$half_count package(s) half-configured or unpacked"
-    else
-        check_name="half_configured"; check_status="ok"; check_detail="no half-configured packages"
-    fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    if command -v flock >/dev/null 2>&1; then
-        if flock -n /var/lib/dpkg/lock-frontend true 2>/dev/null; then
-            check_name="apt_lock"; check_status="ok"; check_detail="dpkg frontend lock is free"
-        else
-            check_name="apt_lock"; check_status="warn"; check_detail="another package manager holds the dpkg lock"
-        fi
-    else
-        check_name="apt_lock"; check_status="warn"; check_detail="flock unavailable; lock state unknown"
-    fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    if [[ -f "$SOURCES_FILE" ]]; then
-        local malformed=""
-        malformed="$(awk -F'|' 'NF != 2 || $1 !~ /^[a-z0-9][a-z0-9+.-]*$/ || $2 !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/ { bad++ } END { print bad + 0 }' "$SOURCES_FILE")"
-        local tracked_lines=""
-        tracked_lines="$(grep -vc '^[[:space:]]*#' "$SOURCES_FILE" 2>/dev/null || true)"
-        if [[ "$malformed" -gt 0 ]]; then
-            check_name="sources_list"; check_status="fail"; check_detail="$malformed malformed line(s) in $SOURCES_FILE"
-        else
-            check_name="sources_list"; check_status="ok"; check_detail="$tracked_lines tracked package(s), all lines valid"
-        fi
-    else
-        check_name="sources_list"; check_status="ok"; check_detail="no tracked packages file yet"
-    fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    local catalog_path="${SCRIPT_DIR}/../share/debup/curated_db.txt"
-    if [[ -r "$catalog_path" ]]; then
-        local catalog_count=""
-        catalog_count="$(wc -l < "$catalog_path" | tr -d ' ')"
-        check_name="catalog"; check_status="ok"; check_detail="$catalog_count curated entries"
-    else
-        check_name="catalog"; check_status="warn"; check_detail="curated catalog file is missing"
-    fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    local rate_headers="" rate_status=0 gh_rem="" gh_limit=""
-    rate_headers="$(curl -s -D - -o /dev/null --connect-timeout 10 --max-time 15 --retry 1 --retry-delay 1 "${AUTH_HEADER[@]}" "https://api.github.com/rate_limit" 2>/dev/null)" || rate_status=$?
-    if [[ "$rate_status" -eq 0 ]]; then
-        gh_rem="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-remaining:' | tr -d '\r' | awk '{print $2}')"
-        gh_limit="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-limit:' | tr -d '\r' | awk '{print $2}')"
-    fi
-    if [[ -n "$gh_rem" && -n "$gh_limit" ]]; then
-        check_name="github_api"; check_status="ok"; check_detail="quota remaining $gh_rem/$gh_limit"
-    else
-        check_name="github_api"; check_status="warn"; check_detail="quota endpoint unreachable (offline or API error)"
-    fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    if [[ -f "$HISTORY_FILE" ]]; then
-        local hist_count="" last_fail=""
-        hist_count="$(wc -l < "$HISTORY_FILE" | tr -d ' ')"
-        last_fail="$(jq -R -s -r 'split("\n") | map(select(length > 0) | try fromjson catch empty) | map(select(.success == false)) | last // empty | "\(.action) \(.package) (\(.error // "failed"))"' "$HISTORY_FILE" 2>/dev/null)"
-        if [[ -n "$last_fail" ]]; then
-            check_name="history"; check_status="warn"; check_detail="$hist_count entries; last failure: $last_fail"
-        else
-            check_name="history"; check_status="ok"; check_detail="$hist_count entries, no failures"
-        fi
-    else
-        check_name="history"; check_status="ok"; check_detail="no history recorded yet"
-    fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    local plan_count=0
-    if [[ -d "$PLAN_DIR" ]]; then
-        plan_count="$(find "$PLAN_DIR" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"
-    fi
-    check_name="transaction_plans"; check_status="ok"; check_detail="$plan_count pending plan(s)"
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-}
-
-debup_doctor_text() {
-    debup_doctor_collect || return 1
-    echo -e "${BLUE}---------------------------------------${NC}"
-    printf "${BLUE}::${NC} ${BOLD}Debup doctor${NC}\n"
-    local line_name="" line_status="" line_detail=""
-    while IFS=$'\t' read -r line_name line_status line_detail; do
-        case "$line_status" in
-            ok) printf '  %s %s: %s\n' "${GREEN}[OK]${NC}" "$line_name" "$line_detail" ;;
-            warn) printf '  %s %s: %s\n' "${YELLOW}[WARN]${NC}" "$line_name" "$line_detail" ;;
-            *) printf '  %s %s: %s\n' "${RED}[FAIL]${NC}" "$line_name" "$line_detail" ;;
-        esac
-    done < <(jq -r '[.name, .status, .detail] | @tsv' "$DEBUP_DOCTOR_FILE")
-    echo -e "${BLUE}---------------------------------------${NC}"
-    local failed=0
-    jq -e 'any(.[]; .status == "fail")' "$DEBUP_DOCTOR_FILE" >/dev/null 2>&1 && failed=1
-    rm -f -- "$DEBUP_DOCTOR_FILE"
-    return "$failed"
-}
-
-debup_doctor_json() {
-    debup_doctor_collect || return 1
-    local checks_json="[]"
-    checks_json="$(jq -s -c '.' "$DEBUP_DOCTOR_FILE")"
-    local failed=0
-    jq -e 'any(.[]; .status == "fail")' "$DEBUP_DOCTOR_FILE" >/dev/null 2>&1 && failed=1
-    rm -f -- "$DEBUP_DOCTOR_FILE"
-    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson checks "$checks_json" \
-        '{schema: $schema, command: "doctor", checks: $checks, errors: [], complete: true}'
-    return "$failed"
-}
-
-debup_undo_proposal() {
-    UNDO_ENTRY_JSON=""
-    UNDO_TAG=""
-    [[ -f "$HISTORY_FILE" ]] || return 1
-    UNDO_ENTRY_JSON="$(jq -R -s -c 'split("\n") | map(select(length > 0) | try fromjson catch empty) | map(select(.success == true and .old_version != null)) | last // empty' "$HISTORY_FILE" 2>/dev/null)"
-    [[ -n "$UNDO_ENTRY_JSON" ]] || return 1
-    local repo="" old_version="" package_name=""
-    repo="$(jq -r '.repo // empty' <<< "$UNDO_ENTRY_JSON")"
-    old_version="$(jq -r '.old_version // empty' <<< "$UNDO_ENTRY_JSON")"
-    package_name="$(jq -r '.package // empty' <<< "$UNDO_ENTRY_JSON")"
-    [[ -n "$repo" && -n "$old_version" ]] || return 2
-    local candidate=""
-    for candidate in "v$old_version" "$old_version"; do
-        local encoded="" fetch_status=0 probe=""
-        encoded="$(printf '%s' "$candidate" | jq -sRr @uri 2>/dev/null)" || encoded=""
-        [[ -n "$encoded" ]] || continue
-        probe="$(fetch_github_api "repos/${repo}/releases/tags/${encoded}" 15 2>/dev/null)" || fetch_status=$?
-        if [[ "$fetch_status" -eq 0 && -n "$probe" ]]; then
-            UNDO_TAG="$candidate"
-            return 0
-        fi
-    done
-    return 3
-}
-
-debup_undo_text() {
-    local dry="$DRY_RUN" arg
-    for arg in "$@"; do
-        case "$arg" in
-            --dry-run|-d) dry=true ;;
-            *)
-                echo -e "${RED}Usage: dbp undo --dry-run${NC}" >&2
-                return 2
-                ;;
-        esac
-    done
-    if [[ "$dry" != "true" ]]; then
-        echo -e "${RED}Undo without --dry-run is not enabled yet; run dbp history to review past transactions.${NC}" >&2
-        return 2
-    fi
-    debup_undo_proposal
-    local rc=$?
-    if [[ "$rc" -eq 1 ]]; then
-        echo -e "${YELLOW}No successful transaction with a previous version to undo.${NC}"
-        return 1
-    fi
-    if [[ "$rc" -eq 2 ]]; then
-        echo -e "${YELLOW}The last successful transaction has no GitHub release to reinstall (APT downgrades are not supported).${NC}"
-        return 1
-    fi
-    if [[ "$rc" -ne 0 ]]; then
-        echo -e "${RED}Could not verify a previous release for undo.${NC}" >&2
-        return 1
-    fi
-    local package_name="" repo="" old_version="" current_version=""
-    package_name="$(jq -r '.package' <<< "$UNDO_ENTRY_JSON")"
-    repo="$(jq -r '.repo' <<< "$UNDO_ENTRY_JSON")"
-    old_version="$(jq -r '.old_version' <<< "$UNDO_ENTRY_JSON")"
-    current_version="$(debup_json_installed_version "$package_name")"
-    echo -e "${BLUE}---------------------------------------${NC}"
-    printf "${BLUE}::${NC} ${BOLD}Undo proposal (dry-run, nothing applied)${NC}\n"
-    printf '  Reinstall %s %s from %s (tag %s)\n' "$package_name" "$old_version" "$repo" "$UNDO_TAG"
-    printf '  Currently installed: %s\n' "${current_version:-not installed}"
-    echo -e "  Apply it later with: dbp install ${repo}@${UNDO_TAG}"
-    echo -e "${BLUE}---------------------------------------${NC}"
-}
-
-debup_undo_json() {
-    local dry="$DRY_RUN" arg
-    for arg in "$@"; do
-        case "$arg" in
-            --dry-run|-d) dry=true ;;
-            *)
-                debup_json_unsupported "undo"
-                return 2
-                ;;
-        esac
-    done
-    if [[ "$dry" != "true" ]]; then
-        debup_json_unsupported "undo"
-        return 2
-    fi
-    debup_undo_proposal
-    local rc=$?
-    if [[ "$rc" -eq 1 ]]; then
-        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
-            '{schema: $schema, command: "undo", proposal: null, limitations: ["no_previous_transaction"], errors: [], complete: true}'
-        return 1
-    fi
-    if [[ "$rc" -eq 2 ]]; then
-        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
-            '{schema: $schema, command: "undo", proposal: null, limitations: ["apt_downgrade_not_supported"], errors: [], complete: true}'
-        return 1
-    fi
-    if [[ "$rc" -ne 0 ]]; then
-        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
-            '{schema: $schema, command: "undo", proposal: null, limitations: ["previous_release_not_found"], errors: [{source: "github", message: "no GitHub release tag matches the previous version"}], complete: false}'
-        return 1
-    fi
-    local package_name="" repo="" old_version="" current_version=""
-    package_name="$(jq -r '.package' <<< "$UNDO_ENTRY_JSON")"
-    repo="$(jq -r '.repo' <<< "$UNDO_ENTRY_JSON")"
-    old_version="$(jq -r '.old_version' <<< "$UNDO_ENTRY_JSON")"
-    current_version="$(debup_json_installed_version "$package_name")"
-    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg package "$package_name" --arg repo "$repo" \
-        --arg tag "$UNDO_TAG" --arg old "$old_version" --arg current "$current_version" \
-        '{schema: $schema, command: "undo",
-          proposal: {action: "reinstall", package: $package, repo: $repo, tag: $tag,
-                     from_version: $old, current_version: (if $current == "" then null else $current end)},
-          limitations: [], errors: [], complete: true}'
 }
 
 debup_clean() {

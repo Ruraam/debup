@@ -55,6 +55,17 @@ else
 fi
 FAKE
 
+cat > "$TEST_DIR/fakebin/dpkg" <<'FAKE'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--audit" ]]; then
+    if [[ -n "${FAKE_DPKG_AUDIT_FAIL:-}" ]]; then
+        printf '%s\n' 'The following packages are in a bad state:'
+    fi
+    exit 0
+fi
+exec /usr/bin/dpkg "$@"
+FAKE
+
 cat > "$TEST_DIR/fakebin/apt-cache" <<'FAKE'
 #!/usr/bin/env bash
 set -u
@@ -214,7 +225,7 @@ case "$url" in
         fi
         ;;
     *api.github.com/repos/veeso/termscp/releases/tags/v1.2.3-1*)
-        emit '{"id":221,"tag_name":"v1.2.3-1","assets":[{"name":"termscp_1.2.3-1_arm64.deb","size":776,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.3-1/termscp_1.2.3-1_arm64.deb"}]}' 200
+        emit '{"id":221,"tag_name":"v1.2.3-1","assets":[{"name":"termscp_1.2.3-1_arm64.deb","size":776,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.3-1/termscp_1.2.3-1_arm64.deb"},{"name":"termscp_1.2.3-1_amd64.deb","size":777,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.3-1/termscp_1.2.3-1_amd64.deb"},{"name":"termscp_1.2.3-1_armhf.deb","size":778,"browser_download_url":"https://github.com/veeso/termscp/releases/download/v1.2.3-1/termscp_1.2.3-1_armhf.deb"}]}' 200
         ;;
     *api.github.com/repos/Ruraam/debup/releases/latest*)
         emit '{"id":333,"tag_name":"v4.2.3","assets":[{"name":"debup_4.2.3_all.deb","size":39820,"browser_download_url":"https://github.com/Ruraam/debup/releases/download/v4.2.3/debup_4.2.3_all.deb"}]}' 200
@@ -259,7 +270,7 @@ run_json() {
     env -i PATH="$TEST_DIR/fakebin:/usr/bin:/bin" HOME="$TEST_DIR/home" CURL_LOG="$CURL_LOG" \
         APT_MARKER="$TEST_DIR/apt.log" \
         FIXTURE_FASTFETCH="$TEST_DIR/fastfetch.deb" FIXTURE_TERMSCP="$TEST_DIR/termscp.deb" FIXTURE_CHECKSUMS="$TEST_DIR/termscp-checksums.txt" \
-        DEBUP_HISTORY_FILE="$TEST_DIR/history.jsonl" DEBUP_PLAN_DIR="$TEST_DIR/plans" \
+        DEBUP_HISTORY_FILE="$TEST_DIR/history.jsonl" DEBUP_PLAN_DIR="$TEST_DIR/plans" FAKE_DPKG_AUDIT_FAIL="${FAKE_DPKG_AUDIT_FAIL:-}" \
         FAKE_403_REPO="${FAKE_403_REPO:-}" GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" </dev/null
     JSON_RC=$?
@@ -462,6 +473,38 @@ jq_assert ".entries | length == $catalog_total" "catalog full length"
 run_json catalog --limit 2
 [[ "$JSON_RC" -eq 0 ]] || fail "catalog text exit code"
 [[ "$(wc -l < "$OUT_FILE")" -eq 2 ]] || fail "catalog text line count"
+
+# --- NDJSON streaming search -----------------------------------------------------------
+run_json --jsonl search fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "jsonl search exit code $JSON_RC"
+while IFS= read -r line; do
+    jq -e . <<< "$line" >/dev/null 2>&1 || fail "non-JSON line in jsonl stdout: $line"
+done < "$OUT_FILE"
+jq -s -e '[.[] | select(.event == "entry")] | length >= 2' "$OUT_FILE" >/dev/null || fail "jsonl entry events missing"
+last_line="$(tail -n 1 "$OUT_FILE")"
+printf '%s' "$last_line" | jq -e '.streamed == true and .complete == true and (.results_count >= 2)' >/dev/null || fail "jsonl final envelope"
+entry_count="$(jq -s '[.[] | select(.event == "entry")] | length' "$OUT_FILE")"
+[[ "$(printf '%s' "$last_line" | jq -r '.results_count')" == "$entry_count" ]] || fail "jsonl results_count mismatch"
+
+# --- undo apply -------------------------------------------------------------------------
+run_json --json undo --apply
+[[ "$JSON_RC" -eq 0 ]] || fail "undo apply exit code $JSON_RC"
+jq_assert '.applied == true and .proposal.package == "termscp" and .proposal.tag == "v1.2.3-1"' "undo apply envelope"
+grep -q -- '--no-remove install' "$TEST_DIR/apt.log" || fail "undo apply did not install"
+
+# --- doctor: pending plans and broken dpkg state -----------------------------------------
+mkdir -p "$TEST_DIR/plans"
+printf '{}' > "$TEST_DIR/plans/pending1.json"
+run_json --json doctor
+[[ "$JSON_RC" -eq 0 ]] || fail "doctor with pending plan exit code"
+jq_assert '.checks[] | select(.name == "transaction_plans") | .detail | contains("pending plan")' "doctor pending plans"
+FAKE_DPKG_AUDIT_FAIL=1
+export FAKE_DPKG_AUDIT_FAIL
+run_json --json doctor
+[[ "$JSON_RC" -eq 1 ]] || fail "doctor broken dpkg exit code $JSON_RC"
+jq_assert '.checks[] | select(.name == "dpkg_audit") | .status == "fail"' "doctor dpkg audit failure"
+FAKE_DPKG_AUDIT_FAIL=""
+export FAKE_DPKG_AUDIT_FAIL
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"
