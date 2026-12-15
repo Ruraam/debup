@@ -274,8 +274,8 @@ fi
 
 get_arch_regex() {
     case "$ARCH" in
-        amd64) echo "(^|[-_.])(amd64|x86_64|x64|all)([-_.]|$)" ;;
-        arm64) echo "(^|[-_.])(arm64|aarch64|arm64v8|all)([-_.]|$)" ;;
+        amd64) echo "(^|[-_.])(amd64|x86_64|x64|x86-64|all)([-_.]|$)" ;;
+        arm64) echo "(^|[-_.])(arm64|aarch64|arm64v8|arm-64|all)([-_.]|$)" ;;
         armhf) echo "(^|[-_.])(armhf|armv7l|all)([-_.]|$)" ;;
         i386)  echo "(^|[-_.])(i[3-6]86|x86|all)([-_.]|$)" ;;
         *)     echo "(^|[-_.])(${ARCH}|all)([-_.]|$)" ;;
@@ -1085,6 +1085,7 @@ debup_search() {
                 | select(.full_name | type == "string")
                 | {
                     full_name: .full_name,
+                    fork: (.fork == true),
                     stars: (if (.stargazers_count | type) == "number" and .stargazers_count >= 0 then (.stargazers_count | tostring) else "0" end),
                     description: (if (.description | type) == "string" then (.description | gsub("[[:cntrl:]]"; " ")) else "" end)
                   }
@@ -1095,6 +1096,9 @@ debup_search() {
                 local repo_name stars description
                 repo_name=$(jq -r '.full_name' <<< "$candidate_record")
                 [[ "$repo_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
+                local repo_fork
+                repo_fork=$(jq -r '.fork // false' <<< "$candidate_record")
+                [ "$repo_fork" = "true" ] && continue
                 repo_key="${repo_name,,}"
                 [ -n "${seen_repos[$repo_key]+present}" ] && continue
                 seen_repos[$repo_key]=1

@@ -28,7 +28,9 @@ catalog_search_repositories() {
         {
             package_name = tolower($1)
             repository = tolower($3)
-            if (index(package_name, query) || index(repository, query)) {
+            repository_name = repository
+            sub(/^[^\/]*\//, "", repository_name)
+            if (index(package_name, query) || index(repository_name, query)) {
                 if (!seen[repository]++) {
                     expected_package = (NF == 4 ? $4 : "")
                     print $3 "|" $1 "|" expected_package

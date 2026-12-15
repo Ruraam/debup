@@ -29,6 +29,12 @@ expected='Acme/Alpha|alpha-app|alpha-deb'
     exit 1
 }
 
+actual="$(catalog_search_repositories "$CATALOG" "acme")"
+[[ -z "$actual" ]] || {
+    printf 'FAIL: owner-only substring must not match the curated catalog: %s\n' "$actual" >&2
+    exit 1
+}
+
 actual="$(catalog_search_repositories "$CATALOG" "shared")"
 [[ "$actual" == 'Acme/Shared|shared-tool|' ]] || {
     printf 'FAIL: repository-name matching failed: %s\n' "$actual" >&2
@@ -216,6 +222,53 @@ grep -Fq '2>"$TEMP_DIR/release-fetch.err"' "$DBP_FILE" || {
 }
 grep -Fq 'printf " ${YELLOW}%s${NC}\n" "$first_release_error"' "$DBP_FILE" || {
     printf 'FAIL: search does not report the retained release-fetch error\n' >&2
+    exit 1
+}
+
+# Architecture aliases used by real upstream assets (for example
+# LocalSend's linux-arm-64 / linux-x86-64 .deb names) must match the
+# production get_arch_regex for the right architecture only.
+arch_file="${TEST_DIR}/get_arch_regex.sh"
+awk '/^get_arch_regex\(\) \{/ { capture=1 } capture { print } capture && /^\}$/ { exit }' "$DBP_FILE" > "$arch_file"
+[[ -s "$arch_file" ]] || {
+    printf 'FAIL: could not extract get_arch_regex from production\n' >&2
+    exit 1
+}
+# shellcheck source=/dev/null
+source "$arch_file"
+ARCH=arm64
+arm64_pattern="$(get_arch_regex)"
+for asset in 'LocalSend-1.19.1-linux-arm-64.deb' 'hyperfine_2.0.0_arm64.deb' 'teip-2.3.3.aarch64-unknown-linux-musl.deb' 'tool_1.0_all.deb'; do
+    printf '%s\n' "$asset" | grep -qiE "$arm64_pattern" || {
+        printf 'FAIL: arm64 pattern rejected %s: %s\n' "$asset" "$arm64_pattern" >&2
+        exit 1
+    }
+done
+if printf '%s\n' 'LocalSend-1.19.1-linux-x86-64.deb' | grep -qiE "$arm64_pattern"; then
+    printf 'FAIL: arm64 pattern accepted an x86-64 asset: %s\n' "$arm64_pattern" >&2
+    exit 1
+fi
+ARCH=amd64
+amd64_pattern="$(get_arch_regex)"
+for asset in 'LocalSend-1.19.1-linux-x86-64.deb' 'hyperfine_2.0.0_amd64.deb'; do
+    printf '%s\n' "$asset" | grep -qiE "$amd64_pattern" || {
+        printf 'FAIL: amd64 pattern rejected %s: %s\n' "$asset" "$amd64_pattern" >&2
+        exit 1
+    }
+done
+if printf '%s\n' 'LocalSend-1.19.1-linux-arm-64.deb' | grep -qiE "$amd64_pattern"; then
+    printf 'FAIL: amd64 pattern accepted an arm-64 asset: %s\n' "$amd64_pattern" >&2
+    exit 1
+fi
+
+# Generic GitHub search candidates that are forks must be skipped before
+# any release probing (curated catalog entries are unaffected).
+grep -Fq 'fork: (.fork == true)' "$DBP_FILE" || {
+    printf 'FAIL: search does not extract the fork flag from GitHub results\n' >&2
+    exit 1
+}
+grep -Fq '[ "$repo_fork" = "true" ] && continue' "$DBP_FILE" || {
+    printf 'FAIL: search does not skip fork candidates\n' >&2
     exit 1
 }
 

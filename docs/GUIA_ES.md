@@ -140,6 +140,10 @@ Formato:
 
 Utiliza `dbp list` para revisar proyectos registrados, `dbp update` para comprobar nuevas versiones y `dbp upgrade` para aplicar las actualizaciones. `dbp remove <paquete>` purga el paquete mediante APT y elimina su registro. Lee la confirmación; utiliza `--yes` solo cuando la operación sea intencionada.
 
+### Catálogo curado
+
+`dbp search` consulta primero el catálogo curado de Debup (`curated_db.txt`), antes que los resultados genéricos de GitHub, y omite los resultados genéricos que son forks. El catálogo se sincroniza semanalmente desde las recetas de [deb-get](https://github.com/wimpysworld/deb-get) (licencia MIT, © Wimpy's World) mediante `scripts/sync_catalog.sh`, más los añadidos del mantenedor en `curated_extras.txt`. Debup no depende de deb-get en tiempo de ejecución: cada candidato se vuelve a validar contra la release en vivo de GitHub (activo, arquitectura, sumas de verificación y seguridad de la transacción APT) antes de ofrecerse o instalarse.
+
 ## 6. Inspección e integridad
 
 ### Scripts de mantenimiento
@@ -167,8 +171,8 @@ La selección utiliza la arquitectura indicada por dpkg y alias habituales:
 
 | Arquitectura dpkg | Alias habituales |
 |---|---|
-| `amd64` | `amd64`, `x86_64`, `x64` |
-| `arm64` | `arm64`, `aarch64`, `arm64v8` |
+| `amd64` | `amd64`, `x86_64`, `x64`, `x86-64` |
+| `arm64` | `arm64`, `aarch64`, `arm64v8`, `arm-64` |
 | `armhf` | `armhf`, `armv7l` |
 | `i386` | `i386`, `i686` |
 

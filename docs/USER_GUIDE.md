@@ -140,6 +140,10 @@ Record format:
 
 Use `dbp list` to review tracked projects, `dbp update` to check for newer releases and `dbp upgrade` to apply available updates. `dbp remove <package>` purges the package through APT and removes its tracking record. Review the confirmation prompt; use `--yes` only when the operation is intended.
 
+### Curated catalog
+
+`dbp search` checks Debup's curated catalog (`curated_db.txt`) before generic GitHub results, and skips generic results that are forks. The catalog is synchronized weekly from the [deb-get](https://github.com/wimpysworld/deb-get) recipes (MIT License, © Wimpy's World) by `scripts/sync_catalog.sh`, plus maintainer extras in `curated_extras.txt`. Debup does not depend on deb-get at runtime: every candidate is revalidated against the live GitHub release (asset, architecture, checksums and APT transaction safety) before anything is offered or installed.
+
 ## 6. Package inspection and integrity
 
 ### Maintainer scripts
@@ -167,8 +171,8 @@ Asset selection uses the architecture reported by dpkg and recognized filename a
 
 | dpkg architecture | Common asset aliases |
 |---|---|
-| `amd64` | `amd64`, `x86_64`, `x64` |
-| `arm64` | `arm64`, `aarch64`, `arm64v8` |
+| `amd64` | `amd64`, `x86_64`, `x64`, `x86-64` |
+| `arm64` | `arm64`, `aarch64`, `arm64v8`, `arm-64` |
 | `armhf` | `armhf`, `armv7l` |
 | `i386` | `i386`, `i686` |
 
