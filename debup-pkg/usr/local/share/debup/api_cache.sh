@@ -3,10 +3,19 @@
 # GitHub API cache with atomic writes and fail-closed network handling.
 #
 
+# Exit code returned by fetch_github_api when GitHub answers HTTP 404.
+# Callers capture the function through $(...) (a subshell), so this status
+# cannot travel through a global variable: it is recovered from the exit
+# code. A 404 on repos/<owner>/<repo>/releases/latest simply means that
+# the repository has no releases; it is not an API failure and callers
+# that probe many repositories (search) must not report it as one.
+DEBUP_GITHUB_NOT_FOUND_RC=44
+
 fetch_github_api() {
     local endpoint="${1:-}"
     local ttl="${2:-30}"
     local cache_key cache_file cache_root tmp_file cache_enabled=false
+    local tmp_err_file http_code="" curl_status=0 curl_error="" api_message=""
     local -a curl_args=()
 
     [[ -n "$endpoint" ]] || {
@@ -60,13 +69,40 @@ fetch_github_api() {
         tmp_file=$(mktemp "${TEMP_DIR:-/tmp}/debup-api.XXXXXX") || return 1
     fi
 
-    curl_args=(-fsSL --proto '=https' --proto-redir '=https' --max-redirs 10 --connect-timeout 10 --max-time 25 --retry 2 --retry-delay 1)
-    if ! curl "${curl_args[@]}" "${AUTH_HEADER[@]}" \
+    tmp_err_file="${tmp_file}.err"
+    # No curl -f: the HTTP status is captured with -w and judged below, so a
+    # plain 404 (repository without releases) stays distinguishable from a
+    # genuine API failure. --retry still retries transient errors (timeouts,
+    # 408/429/5xx) exactly as before. curl's own diagnostics go to a scratch
+    # file so they are reported once, concisely, and never leak into the
+    # JSON captured on stdout by callers.
+    curl_args=(-sSL --proto '=https' --proto-redir '=https' --max-redirs 10 --connect-timeout 10 --max-time 25 --retry 2 --retry-delay 1)
+    http_code=$(curl "${curl_args[@]}" "${AUTH_HEADER[@]}" \
         -H "Accept: application/vnd.github+json" \
         -H "User-Agent: debup-tool" \
-        -o "$tmp_file" "https://api.github.com/${endpoint}"; then
+        -o "$tmp_file" -w '%{http_code}' "https://api.github.com/${endpoint}" 2>"$tmp_err_file") || curl_status=$?
+
+    if [ "$curl_status" -ne 0 ]; then
+        curl_error=$(head -n 1 "$tmp_err_file" 2>/dev/null) || curl_error=""
+        rm -f -- "$tmp_err_file" "$tmp_file"
+        printf 'GitHub API request failed (%s); stale cached data will not be used.\n' "${curl_error:-curl error $curl_status}" >&2
+        return 1
+    fi
+    rm -f -- "$tmp_err_file"
+
+    if [ "$http_code" = "404" ]; then
         rm -f -- "$tmp_file"
-        printf 'GitHub API request failed; stale cached data will not be used.\n' >&2
+        return "$DEBUP_GITHUB_NOT_FOUND_RC"
+    fi
+
+    if [ "$http_code" != "200" ]; then
+        api_message=$(jq -r '.message // empty' "$tmp_file" 2>/dev/null) || api_message=""
+        rm -f -- "$tmp_file"
+        if [ -n "$api_message" ]; then
+            printf 'GitHub API request failed (HTTP %s: %s); stale cached data will not be used.\n' "$http_code" "$api_message" >&2
+        else
+            printf 'GitHub API request failed (HTTP %s); stale cached data will not be used.\n' "$http_code" >&2
+        fi
         return 1
     fi
 
