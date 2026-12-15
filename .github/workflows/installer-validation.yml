@@ -74,6 +74,7 @@ jobs:
           bash -n debup-pkg/usr/local/share/debup/search.sh
           bash -n debup-pkg/usr/local/share/debup/package_validation.sh
           bash -n debup-pkg/usr/local/share/debup/json.sh
+          bash -n debup-pkg/usr/local/share/debup/auth.sh
           bash -n tests/test_package_scripts.sh
           bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
@@ -94,6 +95,7 @@ jobs:
           shellcheck --severity=error debup-pkg/usr/local/share/debup/api_cache.sh
           shellcheck --severity=error debup-pkg/usr/local/share/debup/search.sh
           shellcheck --severity=error debup-pkg/usr/local/share/debup/json.sh
+          shellcheck --severity=error debup-pkg/usr/local/share/debup/auth.sh
           shellcheck --severity=error debup-pkg/usr/local/share/debup/package_validation.sh
           shellcheck --severity=error tests/test_package_scripts.sh
           shellcheck --severity=error tests/test_cli_function_scope.sh
@@ -267,6 +269,7 @@ jobs:
           bash -n debup-pkg/usr/local/share/debup/search.sh
           bash -n debup-pkg/usr/local/share/debup/package_validation.sh
           bash -n debup-pkg/usr/local/share/debup/json.sh
+          bash -n debup-pkg/usr/local/share/debup/auth.sh
 
       - name: Run regression suites
         shell: bash

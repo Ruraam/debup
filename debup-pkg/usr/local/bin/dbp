@@ -454,19 +454,13 @@ set_github_token() {
     echo -e "${GREEN}${MSG_TOKEN_SUCCESS:-GitHub Token configured successfully.}${NC}"
 }
 
-USER_TOKEN_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/debup/token"
-if [ -z "$GITHUB_TOKEN" ]; then
-    if [ -f "$USER_TOKEN_FILE" ]; then
-        GITHUB_TOKEN=$(tr -d '[:space:]' < "$USER_TOKEN_FILE")
-    elif [ -f "$CONF_DIR/debup.conf" ]; then
-        GITHUB_TOKEN=$(grep -E '^GITHUB_TOKEN=' "$CONF_DIR/debup.conf" | cut -d'=' -f2- | tr -d '"'\''[:space:]')
-    fi
+AUTH_HELPER="${SCRIPT_DIR}/../share/debup/auth.sh"
+if [ ! -r "$AUTH_HELPER" ]; then
+    printf 'Required authentication helper is missing: %s\n' "$AUTH_HELPER" >&2
+    exit 1
 fi
-
-AUTH_HEADER=()
-if [ -n "$GITHUB_TOKEN" ]; then
-    AUTH_HEADER=(-H "Authorization: Bearer $GITHUB_TOKEN")
-fi
+# shellcheck source=/dev/null
+source "$AUTH_HELPER"
 
 debup_inspect() {
     local target="$1"
