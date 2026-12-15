@@ -13,9 +13,11 @@ cat > "$TEST_DIR/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -u
 output=""
+write_format=""
 while (($#)); do
     case "$1" in
         -o) output="$2"; shift 2 ;;
+        -w) write_format="$2"; shift 2 ;;
         *) shift ;;
     esac
 done
@@ -24,7 +26,14 @@ if [[ -n "${CURL_MARKER:-}" ]]; then
     printf 'called\n' >> "$CURL_MARKER"
 fi
 printf '%s' "${CURL_BODY-}" > "$output"
-exit "${CURL_EXIT:-0}"
+# Mimic real curl: a failed transfer reports HTTP code 000 through -w and
+# writes its diagnostic to stderr; a failed HTTP status reports its code.
+if [[ "${CURL_EXIT:-0}" != "0" ]]; then
+    printf 'curl: (%s) simulated transport failure\n' "$CURL_EXIT" >&2
+    [[ -z "$write_format" ]] || printf '000'
+    exit "${CURL_EXIT:-0}"
+fi
+[[ -z "$write_format" ]] || printf '%s' "${CURL_HTTP_CODE:-200}"
 CURL
 chmod +x "$TEST_DIR/bin/curl"
 PATH="$TEST_DIR/bin:$PATH"
@@ -91,4 +100,69 @@ if fetch_github_api 'repos/example/../../etc/passwd' 30 >/dev/null 2>&1; then
     exit 1
 fi
 
-printf 'PASS: GitHub API cache freshness, failure handling, atomic writes, permissions, and dry-run behavior\\n'
+# HTTP 404 (a repository without releases) is a distinct, silent outcome:
+# no JSON on stdout, nothing on stderr, nothing cached, dedicated exit code.
+DRY_RUN=false
+CACHE_API_DIR="$TEST_DIR/cache"
+export CURL_EXIT=0
+CURL_HTTP_CODE=404
+CURL_BODY='{"message":"Not Found"}'
+export CURL_HTTP_CODE CURL_BODY
+missing_endpoint="repos/example/missing/releases/latest"
+missing_key="$(printf '%s' "$missing_endpoint" | sha256sum)"
+missing_key="${missing_key%% *}"
+set +e
+missing_out="$(fetch_github_api "$missing_endpoint" 30 2>"$TEST_DIR/404.err")"
+missing_rc=$?
+set -e
+[[ "$missing_rc" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]] || {
+    printf 'FAIL: HTTP 404 exit code %s is not the not-found code %s\n' "$missing_rc" "$DEBUP_GITHUB_NOT_FOUND_RC" >&2
+    exit 1
+}
+[[ -z "$missing_out" ]] || {
+    printf 'FAIL: HTTP 404 returned output: %s\n' "$missing_out" >&2
+    exit 1
+}
+[[ ! -s "$TEST_DIR/404.err" ]] || {
+    printf 'FAIL: HTTP 404 was reported as an API failure: %s\n' "$(cat "$TEST_DIR/404.err")" >&2
+    exit 1
+}
+[[ ! -e "$CACHE_API_DIR/$missing_key.json" ]] || {
+    printf 'FAIL: HTTP 404 response was cached\n' >&2
+    exit 1
+}
+
+# Other HTTP failures (for example 403 rate limiting) stay loud, keep the
+# GitHub message, return a plain failure, and are never cached.
+CURL_HTTP_CODE=403
+CURL_BODY='{"message":"API rate limit exceeded"}'
+export CURL_HTTP_CODE CURL_BODY
+limited_endpoint="repos/example/limited/releases/latest"
+limited_key="$(printf '%s' "$limited_endpoint" | sha256sum)"
+limited_key="${limited_key%% *}"
+set +e
+limited_out="$(fetch_github_api "$limited_endpoint" 30 2>"$TEST_DIR/403.err")"
+limited_rc=$?
+set -e
+[[ "$limited_rc" -eq 1 ]] || {
+    printf 'FAIL: HTTP 403 exit code %s is not a plain failure\n' "$limited_rc" >&2
+    exit 1
+}
+[[ -z "$limited_out" ]] || {
+    printf 'FAIL: HTTP 403 returned output: %s\n' "$limited_out" >&2
+    exit 1
+}
+grep -Fq 'HTTP 403: API rate limit exceeded' "$TEST_DIR/403.err" || {
+    printf 'FAIL: HTTP 403 diagnostic lost the GitHub message: %s\n' "$(cat "$TEST_DIR/403.err")" >&2
+    exit 1
+}
+grep -Fq 'stale cached data will not be used' "$TEST_DIR/403.err" || {
+    printf 'FAIL: HTTP 403 diagnostic dropped the fail-closed notice: %s\n' "$(cat "$TEST_DIR/403.err")" >&2
+    exit 1
+}
+[[ ! -e "$CACHE_API_DIR/$limited_key.json" ]] || {
+    printf 'FAIL: HTTP 403 response was cached\n' >&2
+    exit 1
+}
+
+printf 'PASS: GitHub API cache freshness, failure handling, HTTP 404/403 semantics, atomic writes, permissions, and dry-run behavior\n'

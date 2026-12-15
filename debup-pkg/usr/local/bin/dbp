@@ -97,15 +97,29 @@ if [ -n "$LOCALE_DIR" ] && [ "$USER_LANG" != "en" ] && [ -f "${LOCALE_DIR}/${USE
     source "${LOCALE_DIR}/${USER_LANG}.sh"
 fi
 
-BOLD==$'\033[1m'
-RED==$'\033[0;31m'
-GREEN==$'\033[0;32m'
-YELLOW==$'\033[1;33m'
-BLUE==$'\033[0;34m'
-CYAN==$'\033[0;36m'
-GRAY==$'\033[0;90m'
-MAGENTA==$'\033[0;35m'
-NC==$'\033[0m'
+BOLD=$'\033[1m'
+RED=$'\033[0;31m'
+GREEN=$'\033[0;32m'
+YELLOW=$'\033[1;33m'
+BLUE=$'\033[0;34m'
+CYAN=$'\033[0;36m'
+GRAY=$'\033[0;90m'
+MAGENTA=$'\033[0;35m'
+NC=$'\033[0m'
+
+# Respect the conventional NO_COLOR / TERM=dumb switches. Piped output keeps
+# its colors (callers that capture dbp output strip ANSI themselves).
+if [ -n "${NO_COLOR:-}" ] || [ "${TERM:-}" = "dumb" ]; then
+    BOLD=""
+    RED=""
+    GREEN=""
+    YELLOW=""
+    BLUE=""
+    CYAN=""
+    GRAY=""
+    MAGENTA=""
+    NC=""
+fi
 
 prompt_read() {
     local _var="$1"
@@ -143,6 +157,23 @@ normalize_gh_tag() {
         's/-(linux|darwin|windows|freebsd|debian|ubuntu|osx|win)(-(amd64|arm64|x86_64|aarch64|i[3-6]86|armhf))?$//i')
 
     printf '%s' "$version"
+}
+
+# Truncate a display string to at most $2 Unicode codepoints (default 70).
+# Bash substring expansion counts bytes under the C/POSIX locale, which can
+# split a multibyte character at the boundary; jq slices by codepoint in any
+# locale. jq also replaces invalid UTF-8 sequences instead of emitting raw
+# bytes; the byte slice remains only as a fallback if jq is unavailable.
+truncate_for_display() {
+    local text="$1"
+    local width="${2:-70}"
+    local truncated=""
+
+    truncated=$(jq -n -r --arg text "$text" --argjson width "$width" '$text[0:$width]' 2>/dev/null) && {
+        printf '%s' "$truncated"
+        return 0
+    }
+    printf '%s' "${text:0:$width}"
 }
 
 show_banner() {
@@ -438,7 +469,13 @@ debup_inspect() {
     printf "${BLUE}::${NC} ${CYAN}%b${NC}\n" "$(printf "$MSG_INSPECT_TITLE" "$repo_path")"
 
     local release_json
-    if ! release_json=$(fetch_github_api "$api_url" 10); then
+    local release_status=0
+    release_json=$(fetch_github_api "$api_url" 10) || release_status=$?
+    if [ "$release_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]; then
+        printf "${YELLOW}No GitHub releases found for %s; nothing to inspect.\n${NC}" "$repo_path" >&2
+        return 1
+    fi
+    if [ "$release_status" -ne 0 ]; then
         printf "${RED}GitHub release metadata could not be retrieved; inspection aborted.\n${NC}" >&2
         return 1
     fi
@@ -620,7 +657,13 @@ check_and_update() {
     fi
 
     local release_json
-    if ! release_json=$(fetch_github_api "$api_url" 30); then
+    local fetch_status=0
+    release_json=$(fetch_github_api "$api_url" 30) || fetch_status=$?
+    if [ "$fetch_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]; then
+        echo -e "${RED}✖ No GitHub release found for ${repo_path} (HTTP 404); installation aborted.${NC}" >&2
+        return 1
+    fi
+    if [ "$fetch_status" -ne 0 ]; then
         echo -e "${RED}✖ Unable to retrieve the selected GitHub release.${NC}" >&2
         return 1
     fi
@@ -987,6 +1030,7 @@ debup_search() {
             local apt_pkg apt_desc
             read -r apt_pkg apt_desc <<< "$line"
             [[ "$apt_pkg" =~ ^[a-z0-9][a-z0-9+.-]*$ ]] || continue
+            apt_desc="${apt_desc#- }"
 
             global_targets[display_idx]="$apt_pkg"
             global_types[display_idx]="APT"
@@ -995,7 +1039,7 @@ debup_search() {
             global_expected_packages[display_idx]=""
 
             printf "${YELLOW}[%d]${NC} ${BOLD}%-35s${NC} ${GRAY}(APT)${NC}\n     ${GRAY}%s${NC}\n" \
-                "$display_idx" "$apt_pkg" "${apt_desc:0:70}"
+                "$display_idx" "$apt_pkg" "$(truncate_for_display "$apt_desc" 70)"
             display_idx=$((display_idx + 1))
         done <<< "$apt_results"
     elif [ "$apt_search_failed" = true ]; then
@@ -1042,7 +1086,7 @@ debup_search() {
                 | {
                     full_name: .full_name,
                     stars: (if (.stargazers_count | type) == "number" and .stargazers_count >= 0 then (.stargazers_count | tostring) else "0" end),
-                    description: (if (.description | type) == "string" then (.description | gsub("[\\u0000-\\u001F\\u007F]"; " ")) else "" end)
+                    description: (if (.description | type) == "string" then (.description | gsub("[[:cntrl:]]"; " ")) else "" end)
                   }
             ' <<< "$raw_results")
 
@@ -1082,6 +1126,7 @@ debup_search() {
 
         local gh_valid=0
         local release_check_failed=0
+        local first_release_error=""
         local candidate_index=0
         local candidate_repo candidate_stars_value candidate_desc candidate_expected_package check_release deb_assets compatible_debs chosen_asset release_id release_tag
 
@@ -1091,8 +1136,23 @@ debup_search() {
             candidate_expected_package="${candidate_expected_packages[$candidate_index]}"
             candidate_index=$((candidate_index + 1))
 
-            if ! check_release=$(fetch_github_api "repos/${candidate_repo}/releases/latest" 10); then
-                release_check_failed=$((release_check_failed + 1))
+            local candidate_fetch_status=0
+            # Per-candidate API diagnostics are captured, not printed: a
+            # search probes many repositories, and identical failures (for
+            # example an exhausted anonymous quota) reproduced once per
+            # candidate are spam. The first genuine failure is reported
+            # once after the loop, together with the failure count below.
+            check_release=$(fetch_github_api "repos/${candidate_repo}/releases/latest" 10 2>"$TEMP_DIR/release-fetch.err") || candidate_fetch_status=$?
+            if [ "$candidate_fetch_status" -ne 0 ]; then
+                # HTTP 404 means this repository simply has no releases:
+                # the normal case for most name-search hits, not a failed
+                # verification. Only genuine API failures are counted.
+                if [ "$candidate_fetch_status" -ne "$DEBUP_GITHUB_NOT_FOUND_RC" ]; then
+                    release_check_failed=$((release_check_failed + 1))
+                    if [ -z "$first_release_error" ]; then
+                        first_release_error=$(head -n 1 "$TEMP_DIR/release-fetch.err" 2>/dev/null) || first_release_error=""
+                    fi
+                fi
                 continue
             fi
             if ! jq -e '
@@ -1124,10 +1184,10 @@ debup_search() {
 
                 if [ "$candidate_stars_value" = "-" ]; then
                     printf " ${YELLOW}[%d]${NC} ${BOLD}%-35s${NC} ${CYAN}(curated)${NC}\n     ${GRAY}%s${NC}\n" \
-                        "$display_idx" "$candidate_repo" "${candidate_desc:0:70}"
+                        "$display_idx" "$candidate_repo" "$(truncate_for_display "$candidate_desc" 70)"
                 else
                     printf " ${YELLOW}[%d]${NC} ${BOLD}%-35s${NC} ${YELLOW}★ %-6s${NC}\n     ${GRAY}%s${NC}\n" \
-                        "$display_idx" "$candidate_repo" "$candidate_stars_value" "${candidate_desc:0:70}"
+                        "$display_idx" "$candidate_repo" "$candidate_stars_value" "$(truncate_for_display "$candidate_desc" 70)"
                 fi
                 printf "     ${CYAN}Release %s — %s${NC}\n" "$release_tag" "$chosen_asset"
 
@@ -1137,6 +1197,9 @@ debup_search() {
             fi
         done
 
+        if [ -n "$first_release_error" ]; then
+            printf " ${YELLOW}%s${NC}\n" "$first_release_error" >&2
+        fi
         if [ "$gh_valid" -eq 0 ]; then
             if [ "$release_check_failed" -gt 0 ]; then
                 printf " ${YELLOW}GitHub release verification was incomplete; no package was selected.${NC}\n" >&2
@@ -1215,7 +1278,13 @@ debup_info() {
     printf "${BLUE}::${NC} ${CYAN}%b${NC}\n" "$(printf "$MSG_FETCHING_METADATA" "${GREEN}${target}${CYAN}")"
 
     local repo_data
-    if ! repo_data=$(fetch_github_api "repos/${target}" 30); then
+    local repo_status=0
+    repo_data=$(fetch_github_api "repos/${target}" 30) || repo_status=$?
+    if [ "$repo_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]; then
+        printf "${RED}%b${NC}\n" "$(printf "$MSG_ERR_REPO_NOT_FOUND" "$target")"
+        return 1
+    fi
+    if [ "$repo_status" -ne 0 ]; then
         printf "${RED}GitHub repository metadata could not be retrieved; no cached fallback was used.\n${NC}" >&2
         return 1
     fi
@@ -1228,7 +1297,13 @@ debup_info() {
     fi
 
     local release_data
-    if ! release_data=$(fetch_github_api "repos/${target}/releases/latest" 15); then
+    local release_status=0
+    release_data=$(fetch_github_api "repos/${target}/releases/latest" 15) || release_status=$?
+    if [ "$release_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]; then
+        echo -e "${YELLOW}${MSG_WARN_NO_RELEASES}${NC}"
+        return 1
+    fi
+    if [ "$release_status" -ne 0 ]; then
         printf "${RED}GitHub release metadata could not be retrieved.\n${NC}" >&2
         return 1
     fi
@@ -1320,8 +1395,14 @@ debup_check_updates() {
         local repo_path
         repo_path=$(echo "$repo" | sed -E 's#^https?://github.com/##; s#/$##; s#\.git$##')
         local release_json
-        if ! release_json=$(fetch_github_api "repos/${repo_path}/releases/latest" 15); then
-            printf "${YELLOW}⚠ Unable to verify updates for %s (%s).\n${NC}" "$pkg" "$repo_path" >&2
+        local release_fetch_status=0
+        release_json=$(fetch_github_api "repos/${repo_path}/releases/latest" 15) || release_fetch_status=$?
+        if [ "$release_fetch_status" -ne 0 ]; then
+            if [ "$release_fetch_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]; then
+                printf "${YELLOW}⚠ No releases found for %s (%s); its update status is unknown.\n${NC}" "$pkg" "$repo_path" >&2
+            else
+                printf "${YELLOW}⚠ Unable to verify updates for %s (%s).\n${NC}" "$pkg" "$repo_path" >&2
+            fi
             gh_check_failed=1
             continue
         fi
