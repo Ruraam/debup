@@ -60,6 +60,16 @@ fi
 # shellcheck source=/dev/null
 source "$API_CACHE_HELPER"
 
+JSON_HELPER="${SCRIPT_DIR}/../share/debup/json.sh"
+if [ ! -r "$JSON_HELPER" ]; then
+    printf 'Required JSON helper is missing: %s\n' "$JSON_HELPER" >&2
+    exit 1
+fi
+# shellcheck source=/dev/null
+source "$JSON_HELPER"
+
+declare -A DEBUP_PROTECTED=()
+
 CONF_DIR="/etc/debup"
 SOURCES_FILE="${CONF_DIR}/sources.list"
 
@@ -320,11 +330,15 @@ run_apt_styled() {
 }
 
 DRY_RUN=false
+JSON_MODE=false
 filtered_args=()
 for arg in "$@"; do
     case "$arg" in
         -d|--dry-run)
             DRY_RUN=true
+            ;;
+        --json)
+            JSON_MODE=true
             ;;
         *)
             filtered_args+=("$arg")
@@ -1509,6 +1523,661 @@ debup_stats() {
     echo -e "${BLUE}---------------------------------------------------------${NC}"
 }
 
+debup_json_load_protected() {
+    [[ -v DEBUP_PROTECTED_LOADED ]] && return 0
+    DEBUP_PROTECTED_LOADED=1
+    DEBUP_PROTECTED=()
+    local status_file="${ROOTFS:-}/var/lib/dpkg/status"
+    [ -f "$status_file" ] || status_file="/var/lib/dpkg/status"
+    [ -r "$status_file" ] || return 0
+    local pkg=""
+    while IFS= read -r line; do
+        case "$line" in
+            Package:\ *) pkg="${line#Package: }" ;;
+            Essential:\ yes|Protected:\ yes)
+                [[ -n "$pkg" ]] && DEBUP_PROTECTED["$pkg"]=1
+                ;;
+        esac
+    done < "$status_file"
+}
+
+debup_json_installed_version() {
+    dpkg-query -W -f='${Version}' "$1" 2>/dev/null | tr -d '\r'
+}
+
+debup_json_arch_of_asset() {
+    case "$1" in
+        *arm64*|*aarch64*|*arm-64*) printf 'arm64\n' ;;
+        *amd64*|*x86_64*|*x86-64*|*x64*) printf 'amd64\n' ;;
+        *armhf*|*armv7l*) printf 'armhf\n' ;;
+        *i386*|*i686*) printf 'i386\n' ;;
+        *_all*|*-all.*|*all.deb) printf 'all\n' ;;
+        *) printf '\n' ;;
+    esac
+}
+
+debup_json_state_actions() {
+    local inst="$1" avail="$2" prot="$3"
+    if [[ -z "$avail" ]]; then
+        JSON_STATE="incompatible"
+        JSON_ACTIONS='[]'
+    elif [[ -z "$inst" ]]; then
+        JSON_STATE="available"
+        JSON_ACTIONS='["install"]'
+    elif dpkg --compare-versions "$avail" gt "$inst" 2>/dev/null; then
+        JSON_STATE="update_available"
+        JSON_ACTIONS='["update"]'
+    else
+        JSON_STATE="installed"
+        if [[ "$prot" == "true" ]]; then
+            JSON_ACTIONS='[]'
+        else
+            JSON_ACTIONS='["remove"]'
+        fi
+    fi
+}
+
+debup_json_emit() {
+    jq -cn --arg name "$1" --arg description "$2" --arg source "$3" --arg repo "$4" \
+        --arg version_available "$5" --arg version_installed "$6" --arg architecture "$7" \
+        --argjson compatible "$(json_bool "$8")" --argjson size_bytes "$(json_number_or_null "$9")" \
+        --arg state "${10}" --argjson protected "$(json_bool "${11}")" \
+        --argjson actions "${12}" --argjson limitations "${13}" \
+        '{name: $name, description: $description, source: $source,
+          repo: (if $repo == "" then null else $repo end),
+          version_available: (if $version_available == "" then null else $version_available end),
+          version_installed: (if $version_installed == "" then null else $version_installed end),
+          architecture: (if $architecture == "" then null else $architecture end),
+          compatible: $compatible, size_bytes: $size_bytes, state: $state,
+          protected: $protected, actions: $actions, limitations: $limitations}' >> "$DEBUP_JSON_RESULTS_FILE"
+}
+
+debup_json_error() {
+    jq -cn --arg source "$1" --arg message "$2" '{source: $source, message: $message}' >> "$DEBUP_JSON_ERRORS_FILE"
+}
+
+debup_json_unsupported() {
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg command "${1:-}" \
+        '{schema: $schema, command: $command, error: "json_not_supported",
+          message: "JSON output is not implemented for this command yet; refusing to run it without machine-readable output"}'
+    return 2
+}
+
+debup_search_json() {
+    local src_filter="all"
+    local -a query_words=()
+    local prev=""
+    local arg
+    for arg in "$@"; do
+        if [[ "$prev" == "--source" ]]; then
+            src_filter="$arg"
+            prev=""
+            continue
+        fi
+        case "$arg" in
+            --source) prev="--source" ;;
+            --source=*) src_filter="${arg#--source=}" ;;
+            *) query_words+=("$arg") ;;
+        esac
+    done
+    local query="${query_words[*]}"
+    if [[ "$prev" == "--source" || ! "$src_filter" =~ ^(all|apt|github|catalog)$ ]]; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg src "$src_filter" \
+            '{schema: $schema, command: "search", source: $src, results: [], errors: [{source: "usage", message: "invalid --source value (expected all, apt, github or catalog)"}], complete: false}'
+        return 2
+    fi
+    if [[ -z "$query" ]]; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg src "$src_filter" \
+            '{schema: $schema, command: "search", source: $src, results: [], errors: [{source: "usage", message: "search query is empty"}], complete: false}'
+        return 2
+    fi
+
+    DEBUP_JSON_RESULTS_FILE="$(mktemp "${TEMP_DIR}/debup-json-results.XXXXXX")" || return 1
+    DEBUP_JSON_ERRORS_FILE="$(mktemp "${TEMP_DIR}/debup-json-errors.XXXXXX")" || { rm -f -- "$DEBUP_JSON_RESULTS_FILE"; return 1; }
+    : > "$DEBUP_JSON_RESULTS_FILE"
+    : > "$DEBUP_JSON_ERRORS_FILE"
+    local complete=true
+    debup_json_load_protected
+    local system_arch=""
+    system_arch="$(dpkg --print-architecture 2>/dev/null)"
+
+    if [[ "$src_filter" != "github" && "$src_filter" != "catalog" ]]; then
+        local apt_raw="" apt_status=0
+        apt_raw="$(apt-cache search -- "$query" 2>/dev/null)" || apt_status=$?
+        if [[ "$apt_status" -ne 0 ]]; then
+            debup_json_error "apt" "apt-cache search failed"
+            complete=false
+        else
+            local ranked=""
+            if declare -F rank_apt_results >/dev/null 2>&1; then
+                ranked="$(printf '%s\n' "$apt_raw" | rank_apt_results "$query" | awk 'NR <= 50')"
+            else
+                ranked="$(printf '%s\n' "$apt_raw" | awk 'NR <= 50')"
+            fi
+            if [[ -n "$ranked" ]]; then
+                local -a apt_names=()
+                local -A apt_search_desc=()
+                local apt_line apt_pkg apt_desc
+                while IFS= read -r apt_line; do
+                    [[ -n "$apt_line" ]] || continue
+                    read -r apt_pkg apt_desc <<< "$apt_line"
+                    [[ "$apt_pkg" =~ ^[a-z0-9][a-z0-9+.-]*$ ]] || continue
+                    apt_desc="${apt_desc#- }"
+                    apt_names+=("$apt_pkg")
+                    [[ -v apt_search_desc["$apt_pkg"] ]] || apt_search_desc["$apt_pkg"]="$apt_desc"
+                done <<< "$ranked"
+                local -A apt_versions=() apt_show_arch=() apt_show_size=() apt_installed_map=()
+                local tmp_meta=""
+                tmp_meta="$(mktemp "${TEMP_DIR}/debup-json-apt.XXXXXX")"
+                apt-cache policy "${apt_names[@]}" 2>/dev/null | awk '
+                    /^[^ ]/ { pkg = $1; sub(/:$/, "", pkg) }
+                    /Candidate:/ { if ($2 != "(none)") print pkg "\t" $2 }
+                ' > "$tmp_meta"
+                local meta_name meta_value
+                while IFS=$'\t' read -r meta_name meta_value; do
+                    [[ -n "$meta_name" ]] && apt_versions["$meta_name"]="$meta_value"
+                done < "$tmp_meta"
+                : > "$tmp_meta"
+                apt-cache show --no-all-versions "${apt_names[@]}" 2>/dev/null | awk '
+                    /^Package: / { pkg = substr($0, 10) }
+                    /^Architecture: / { arch = substr($0, 15) }
+                    /^Size: / { size = substr($0, 7) }
+                    /^$/ { if (pkg != "") print pkg "\t" arch "\t" size; pkg = ""; arch = ""; size = "" }
+                    END { if (pkg != "") print pkg "\t" arch "\t" size }
+                ' > "$tmp_meta"
+                local meta_arch meta_size
+                while IFS=$'\t' read -r meta_name meta_arch meta_size; do
+                    [[ -n "$meta_name" ]] || continue
+                    apt_show_arch["$meta_name"]="$meta_arch"
+                    apt_show_size["$meta_name"]="$meta_size"
+                done < "$tmp_meta"
+                : > "$tmp_meta"
+                dpkg-query -W -f='${Package}\t${Version}\n' "${apt_names[@]}" 2>/dev/null > "$tmp_meta" || true
+                while IFS=$'\t' read -r meta_name meta_value; do
+                    [[ -n "$meta_name" ]] && apt_installed_map["$meta_name"]="$meta_value"
+                done < "$tmp_meta"
+                rm -f -- "$tmp_meta"
+                local apt_name
+                for apt_name in "${apt_names[@]}"; do
+                    local avail="${apt_versions[$apt_name]:-}"
+                    local inst="${apt_installed_map[$apt_name]:-}"
+                    local prot=false
+                    [[ -v DEBUP_PROTECTED["$apt_name"] ]] && prot=true
+                    debup_json_state_actions "$inst" "$avail" "$prot"
+                    local compat=false
+                    [[ -n "$avail" ]] && compat=true
+                    local limits='[]'
+                    [[ -z "$avail" ]] && limits='["candidate_unavailable"]'
+                    debup_json_emit "$apt_name" "${apt_search_desc[$apt_name]:-}" "apt" "" "$avail" "$inst" \
+                        "${apt_show_arch[$apt_name]:-$system_arch}" "$compat" "${apt_show_size[$apt_name]:-}" \
+                        "$JSON_STATE" "$prot" "$JSON_ACTIONS" "$limits"
+                done
+            fi
+        fi
+    fi
+
+    if [[ "$src_filter" != "apt" ]]; then
+        local -A seen_repos=()
+        local -a cand_repos=() cand_kinds=() cand_expected=() cand_names=() cand_descs=()
+        local catalog_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
+        local catalog_entries=""
+        if declare -F catalog_search_repositories >/dev/null 2>&1; then
+            catalog_entries="$(catalog_search_repositories "$catalog_file" "$query")"
+        fi
+        local cat_repo cat_pkg cat_expected cat_key
+        while IFS='|' read -r cat_repo cat_pkg cat_expected; do
+            [[ -n "$cat_repo" ]] || continue
+            cat_key="${cat_repo,,}"
+            [[ -n "${seen_repos[$cat_key]+present}" ]] && continue
+            seen_repos["$cat_key"]=1
+            cand_repos+=("$cat_repo")
+            cand_kinds+=("catalog")
+            cand_expected+=("$cat_expected")
+            cand_names+=("${cat_expected:-$cat_pkg}")
+            cand_descs+=("")
+        done <<< "$catalog_entries"
+
+        if [[ "$src_filter" == "all" || "$src_filter" == "github" ]]; then
+            local gh_query=""
+            gh_query="$(printf '%s in:name' "$query" | jq -sRr @uri 2>/dev/null)" || gh_query=""
+            if [[ -z "$gh_query" ]]; then
+                debup_json_error "github" "failed to encode the GitHub search query"
+                complete=false
+            else
+                local err_file="" raw_results="" search_status=0
+                err_file="$(mktemp "${TEMP_DIR}/debup-json-fetch.XXXXXX")"
+                raw_results="$(fetch_github_api "search/repositories?q=${gh_query}&sort=stars&order=desc&per_page=10" 10 2>"$err_file")" || search_status=$?
+                if [[ "$search_status" -ne 0 ]]; then
+                    local first_line=""
+                    first_line="$(head -n 1 "$err_file" 2>/dev/null)"
+                    debup_json_error "github" "${first_line:-GitHub search request failed}"
+                    complete=false
+                elif jq -e 'type == "object" and (.items | type == "array")' >/dev/null 2>&1 <<< "$raw_results"; then
+                    local -a github_items=()
+                    mapfile -t github_items < <(jq -c '
+                        .items[]?
+                        | select(.full_name | type == "string")
+                        | { full_name: .full_name, fork: (.fork == true),
+                            description: (if (.description | type) == "string" then (.description | gsub("[[:cntrl:]]"; " ")) else "" end) }
+                    ' <<< "$raw_results")
+                    local record repo_name repo_fork
+                    for record in "${github_items[@]}"; do
+                        repo_name="$(jq -r '.full_name' <<< "$record")"
+                        [[ "$repo_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
+                        repo_fork="$(jq -r '.fork // false' <<< "$record")"
+                        [[ "$repo_fork" == "true" ]] && continue
+                        cat_key="${repo_name,,}"
+                        [[ -n "${seen_repos[$cat_key]+present}" ]] && continue
+                        seen_repos["$cat_key"]=1
+                        cand_repos+=("$repo_name")
+                        cand_kinds+=("github")
+                        cand_expected+=("")
+                        cand_names+=("${repo_name##*/}")
+                        cand_descs+=("$(jq -r '.description' <<< "$record")")
+                    done
+                else
+                    debup_json_error "github" "GitHub search returned an invalid response"
+                    complete=false
+                fi
+                rm -f -- "$err_file"
+            fi
+        fi
+
+        local first_error=""
+        local skipped_incompatible=0
+        local generic_valid=0
+        local idx=0
+        for candidate_repo in "${cand_repos[@]}"; do
+            local cand_kind="${cand_kinds[$idx]}"
+            local cand_name="${cand_names[$idx]}"
+            local cand_desc="${cand_descs[$idx]}"
+            idx=$((idx + 1))
+            local err_file2="" check_release="" fetch_status=0
+            err_file2="$(mktemp "${TEMP_DIR}/debup-json-fetch.XXXXXX")"
+            check_release="$(fetch_github_api "repos/${candidate_repo}/releases/latest" 10 2>"$err_file2")" || fetch_status=$?
+            if [[ "$fetch_status" -ne 0 ]]; then
+                if [[ "$fetch_status" -ne "$DEBUP_GITHUB_NOT_FOUND_RC" ]]; then
+                    complete=false
+                    if [[ -z "$first_error" ]]; then
+                        first_error="$(head -n 1 "$err_file2" 2>/dev/null)"
+                        [[ -n "$first_error" ]] || first_error="GitHub API request failed for $candidate_repo"
+                    fi
+                fi
+                rm -f -- "$err_file2"
+                continue
+            fi
+            rm -f -- "$err_file2"
+            if ! jq -e 'type == "object" and (.id | type == "number" and . > 0) and (.tag_name | type == "string" and length > 0 and (test("[[:cntrl:]]") | not)) and (.assets | type == "array")' >/dev/null 2>&1 <<< "$check_release"; then
+                complete=false
+                [[ -n "$first_error" ]] || first_error="invalid release metadata for $candidate_repo"
+                continue
+            fi
+            local release_tag="" deb_assets="" compat_debs="" chosen="" asset_size="" has_checksum=false
+            release_tag="$(jq -r '.tag_name' <<< "$check_release")"
+            deb_assets="$(jq -r '.assets[]? | select(.name | type == "string") | .name | select(test("\\.deb$"; "i"))' <<< "$check_release")"
+            compat_debs="$(filter_compatible_debs "$deb_assets")"
+            chosen="$(select_compatible_deb_asset "$compat_debs" "$DISTRO_PREF")" || chosen=""
+            if [[ -n "$chosen" ]]; then
+                local release_id=""
+                release_id="$(jq -r '.id' <<< "$check_release")"
+                if ! validate_release_asset_selection "$check_release" "$release_id" "$chosen"; then
+                    chosen=""
+                    complete=false
+                    [[ -n "$first_error" ]] || first_error="asset selection validation failed for $candidate_repo"
+                fi
+            fi
+            if [[ -z "$chosen" ]]; then
+                skipped_incompatible=$((skipped_incompatible + 1))
+                continue
+            fi
+            asset_size="$(jq -r --arg n "$chosen" '[.assets[] | select(.name == $n) | .size][0] // empty' <<< "$check_release")"
+            if jq -e --arg n "$chosen" '[.assets[] | select(.name == ($n + ".sha256") or .name == ($n + ".sha256sum") or (.name | test("^(SHA256SUMS|sha256sums|checksums\\.txt)$"; "i")))] | length > 0' >/dev/null 2>&1 <<< "$check_release"; then
+                has_checksum=true
+            fi
+            local avail_version=""
+            avail_version="$(normalize_gh_tag "$release_tag")"
+            local installed_version=""
+            installed_version="$(debup_json_installed_version "$cand_name")"
+            local prot=false
+            [[ -v DEBUP_PROTECTED["$cand_name"] ]] && prot=true
+            debup_json_state_actions "$installed_version" "$avail_version" "$prot"
+            local limits='[]'
+            if [[ "$has_checksum" != "true" ]]; then
+                limits='["publisher_checksum_unavailable"]'
+            fi
+            if [[ "$cand_kind" == "github" ]]; then
+                if [[ "$limits" == "[]" ]]; then
+                    limits='["package_name_unverified"]'
+                else
+                    limits='["publisher_checksum_unavailable", "package_name_unverified"]'
+                fi
+            fi
+            debup_json_emit "$cand_name" "$cand_desc" "$cand_kind" "$candidate_repo" "$avail_version" "$installed_version" \
+                "$(debup_json_arch_of_asset "$chosen")" "true" "$asset_size" "$JSON_STATE" "$prot" "$JSON_ACTIONS" "$limits"
+            if [[ "$cand_kind" == "github" ]]; then
+                generic_valid=$((generic_valid + 1))
+                [[ "$generic_valid" -ge 5 ]] && break
+            fi
+        done
+        if [[ -n "$first_error" ]]; then
+            debup_json_error "github" "$first_error"
+        fi
+    fi
+
+    local results_json="[]" errors_json="[]"
+    results_json="$(jq -s -c '.' "$DEBUP_JSON_RESULTS_FILE")"
+    errors_json="$(jq -s -c '.' "$DEBUP_JSON_ERRORS_FILE")"
+    local complete_json=false
+    [[ "$complete" == "true" ]] && complete_json=true
+    local skipped_count=0
+    [[ -v skipped_incompatible ]] && skipped_count="$skipped_incompatible"
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg query "$query" --arg src "$src_filter" \
+        --argjson results "$results_json" --argjson errors "$errors_json" \
+        --argjson complete "$complete_json" --argjson skipped_incompatible "$skipped_count" \
+        '{schema: $schema, command: "search", query: $query, source: $src, results: $results, errors: $errors, complete: $complete, skipped_incompatible: $skipped_incompatible}'
+    rm -f -- "$DEBUP_JSON_RESULTS_FILE" "$DEBUP_JSON_ERRORS_FILE"
+    [[ "$complete" == "true" ]]
+}
+
+debup_info_json() {
+    local target="$1"
+    if [[ -z "$target" ]]; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
+            '{schema: $schema, command: "info", data: null, errors: [{source: "usage", message: "repository argument is empty"}], complete: false}'
+        return 2
+    fi
+    target="$(printf '%s' "$target" | sed -E 's#^https?://github.com/##; s#/$##; s/\.git$//')"
+    local err_file=""
+    err_file="$(mktemp "${TEMP_DIR}/debup-json-fetch.XXXXXX")"
+    local repo_json="" repo_status=0
+    repo_json="$(fetch_github_api "repos/${target}" 30 2>"$err_file")" || repo_status=$?
+    if [[ "$repo_status" -ne 0 ]]; then
+        local msg="GitHub repository metadata could not be retrieved"
+        if [[ "$repo_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]]; then
+            msg="repository not found (HTTP 404)"
+        else
+            msg="$(head -n 1 "$err_file" 2>/dev/null)"
+            [[ -n "$msg" ]] || msg="GitHub repository metadata could not be retrieved"
+        fi
+        rm -f -- "$err_file"
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg target "$target" --arg message "$msg" \
+            '{schema: $schema, command: "info", repo: $target, data: null, errors: [{source: "github", message: $message}], complete: false}'
+        return 1
+    fi
+    rm -f -- "$err_file"
+    local description="" stars="" license=""
+    description="$(jq -r '.description | if type == "string" then gsub("[[:cntrl:]]"; " ") else "" end' <<< "$repo_json")"
+    stars="$(jq -r '.stargazers_count // empty' <<< "$repo_json")"
+    license="$(jq -r '.license.spdx_id // empty' <<< "$repo_json")"
+    local err_file2=""
+    err_file2="$(mktemp "${TEMP_DIR}/debup-json-fetch.XXXXXX")"
+    local release_json="" release_status=0
+    release_json="$(fetch_github_api "repos/${target}/releases/latest" 15 2>"$err_file2")" || release_status=$?
+    if [[ "$release_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]]; then
+        rm -f -- "$err_file2"
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg target "$target" \
+            --arg description "$description" --arg stars "$stars" --arg license "$license" \
+            '{schema: $schema, command: "info", repo: $target,
+              data: {repo: $target, description: $description,
+                     stars: (if $stars == "" then null else ($stars | tonumber) end),
+                     license: (if $license == "" then null else $license end),
+                     latest_tag: null, latest_version: null, published_at: null,
+                     system_architecture: null, compatible_debs: [],
+                     limitations: ["no_releases", "package_name_not_verified_from_repository"]},
+              errors: [], complete: true}'
+        return 0
+    fi
+    if [[ "$release_status" -ne 0 ]]; then
+        local rmsg=""
+        rmsg="$(head -n 1 "$err_file2" 2>/dev/null)"
+        [[ -n "$rmsg" ]] || rmsg="GitHub release metadata could not be retrieved"
+        rm -f -- "$err_file2"
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg target "$target" \
+            --arg description "$description" --arg stars "$stars" --arg license "$license" --arg message "$rmsg" \
+            '{schema: $schema, command: "info", repo: $target,
+              data: {repo: $target, description: $description,
+                     stars: (if $stars == "" then null else ($stars | tonumber) end),
+                     license: (if $license == "" then null else $license end),
+                     latest_tag: null, latest_version: null, published_at: null,
+                     system_architecture: null, compatible_debs: [],
+                     limitations: ["package_name_not_verified_from_repository"]},
+              errors: [{source: "github", message: $message}], complete: false}'
+        return 1
+    fi
+    rm -f -- "$err_file2"
+    local tag_name="" published_at="" deb_assets="" compat_debs=""
+    tag_name="$(jq -r '.tag_name // empty' <<< "$release_json")"
+    published_at="$(jq -r '.published_at // empty' <<< "$release_json")"
+    deb_assets="$(jq -r '.assets[]? | select(.name | type == "string") | .name | select(test("\\.deb$"; "i"))' <<< "$release_json")"
+    compat_debs="$(filter_compatible_debs "$deb_assets")"
+    local compat_json="[]"
+    if [[ -n "$compat_debs" ]]; then
+        local -a compat_names=()
+        mapfile -t compat_names < <(printf '%s\n' "$compat_debs")
+        local rebuilt="[]"
+        local cname
+        for cname in "${compat_names[@]}"; do
+            local csize="" carch=""
+            csize="$(jq -r --arg n "$cname" '[.assets[] | select(.name == $n) | .size][0] // empty' <<< "$release_json")"
+            carch="$(debup_json_arch_of_asset "$cname")"
+            [[ -z "$carch" ]] && carch="$ARCH"
+            rebuilt="$(jq -c --arg name "$cname" --arg arch "$carch" --argjson size "$(json_number_or_null "$csize")" '. + [{name: $name, architecture: $arch, size_bytes: $size}]' <<< "$rebuilt")"
+        done
+        compat_json="$rebuilt"
+    fi
+    local norm_version=""
+    norm_version="$(normalize_gh_tag "$tag_name")"
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg target "$target" \
+        --arg description "$description" --arg stars "$stars" --arg license "$license" \
+        --arg tag "$tag_name" --arg version "$norm_version" --arg published "$published_at" \
+        --arg arch "$ARCH" --argjson compat "$compat_json" \
+        '{schema: $schema, command: "info", repo: $target,
+          data: {repo: $target, description: $description,
+                 stars: (if $stars == "" then null else ($stars | tonumber) end),
+                 license: (if $license == "" then null else $license end),
+                 latest_tag: (if $tag == "" then null else $tag end),
+                 latest_version: (if $version == "" then null else $version end),
+                 published_at: (if $published == "" then null else $published end),
+                 system_architecture: $arch, compatible_debs: $compat,
+                 limitations: ["package_name_not_verified_from_repository"]},
+          errors: [], complete: true}'
+}
+
+debup_list_json() {
+    DEBUP_JSON_RESULTS_FILE="$(mktemp "${TEMP_DIR}/debup-json-results.XXXXXX")" || return 1
+    DEBUP_JSON_ERRORS_FILE="$(mktemp "${TEMP_DIR}/debup-json-errors.XXXXXX")" || { rm -f -- "$DEBUP_JSON_RESULTS_FILE"; return 1; }
+    : > "$DEBUP_JSON_RESULTS_FILE"
+    : > "$DEBUP_JSON_ERRORS_FILE"
+    local complete=true
+    debup_json_load_protected
+    local -A pinned_map=()
+    local held=""
+    while IFS= read -r held; do
+        [[ -n "$held" ]] && pinned_map["$held"]=1
+    done < <(apt-mark showhold 2>/dev/null)
+    if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
+        local pkg="" repo=""
+        while IFS='|' read -r pkg repo || [[ -n "$pkg" ]]; do
+            [[ "$pkg" =~ ^# ]] && continue
+            [[ -n "$pkg" && -n "$repo" ]] || continue
+            local repo_path=""
+            repo_path="$(printf '%s' "$repo" | sed -E 's#^https?://github.com/##; s#/$##; s/\.git$//')"
+            local inst_version=""
+            inst_version="$(debup_json_installed_version "$pkg")"
+            local status="active"
+            [[ -v pinned_map["$pkg"] ]] && status="pinned"
+            local err_file="" release_json="" fetch_status=0
+            err_file="$(mktemp "${TEMP_DIR}/debup-json-fetch.XXXXXX")"
+            release_json="$(fetch_github_api "repos/${repo_path}/releases/latest" 15 2>"$err_file")" || fetch_status=$?
+            local latest_version="" latest_tag="" state="unknown" limits='[]'
+            if [[ "$fetch_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]]; then
+                limits='["no_releases"]'
+                [[ -z "$inst_version" ]] && state="not_installed" || state="unknown"
+            elif [[ "$fetch_status" -ne 0 ]]; then
+                complete=false
+                local fmsg=""
+                fmsg="$(head -n 1 "$err_file" 2>/dev/null)"
+                [[ -n "$fmsg" ]] || fmsg="GitHub API request failed for $repo_path"
+                debup_json_error "github" "$fmsg"
+                limits='["verification_failed"]'
+            else
+                latest_tag="$(jq -r '.tag_name // empty' <<< "$release_json")"
+                latest_version="$(normalize_gh_tag "$latest_tag")"
+                if [[ -z "$inst_version" ]]; then
+                    state="not_installed"
+                elif [[ -n "$latest_version" ]] && dpkg --compare-versions "$latest_version" gt "$inst_version" 2>/dev/null; then
+                    state="update_available"
+                elif [[ -n "$latest_version" ]]; then
+                    state="up_to_date"
+                fi
+            fi
+            rm -f -- "$err_file"
+            local prot=false
+            [[ -v DEBUP_PROTECTED["$pkg"] ]] && prot=true
+            jq -cn --arg package "$pkg" --arg repo "$repo_path" --arg status "$status" \
+                --arg inst "$inst_version" --arg latest "$latest_version" --arg tag "$latest_tag" \
+                --arg state "$state" --argjson protected "$(json_bool "$prot")" --argjson limitations "$limits" \
+                '{package: $package, repo: $repo, status: $status,
+                  installed_version: (if $inst == "" then null else $inst end),
+                  latest_version: (if $latest == "" then null else $latest end),
+                  latest_tag: (if $tag == "" then null else $tag end),
+                  state: $state, protected: $protected, limitations: $limitations}' >> "$DEBUP_JSON_RESULTS_FILE"
+        done < "$SOURCES_FILE"
+    fi
+    local packages_json="[]" errors_json="[]"
+    packages_json="$(jq -s -c '.' "$DEBUP_JSON_RESULTS_FILE")"
+    errors_json="$(jq -s -c '.' "$DEBUP_JSON_ERRORS_FILE")"
+    local complete_json=false
+    [[ "$complete" == "true" ]] && complete_json=true
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson packages "$packages_json" \
+        --argjson errors "$errors_json" --argjson complete "$complete_json" \
+        '{schema: $schema, command: "list", packages: $packages, errors: $errors, complete: $complete}'
+    rm -f -- "$DEBUP_JSON_RESULTS_FILE" "$DEBUP_JSON_ERRORS_FILE"
+    [[ "$complete" == "true" ]]
+}
+
+debup_updates_json() {
+    local apt_error="" github_error=""
+    local complete=true
+    local apt_file="" err_file=""
+    apt_file="$(mktemp "${TEMP_DIR}/debup-json-apt.XXXXXX")" || return 1
+    : > "$apt_file"
+    if [[ "$DRY_RUN" != "true" ]]; then
+        if ! apt-get update -qq >/dev/null 2>&1; then
+            apt_error="apt-get update failed"
+            complete=false
+        fi
+    fi
+    if [[ -z "$apt_error" ]]; then
+        local apt_list=""
+        if apt_list="$(apt list --upgradable 2>/dev/null)"; then
+            printf '%s\n' "$apt_list" | awk '/\[upgradable from: /{
+                name = $1; sub(/\/.*/, "", name)
+                latest = $2
+                old = $0; sub(/.*\[upgradable from: /, "", old); sub(/\]$/, "", old)
+                print name "\t" old "\t" latest
+            }' > "$apt_file"
+        else
+            apt_error="unable to read the APT upgrade list"
+            complete=false
+        fi
+    fi
+    local apt_json="[]"
+    apt_json="$(jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], installed_version: .[1], available_version: .[2]})' "$apt_file")"
+    rm -f -- "$apt_file"
+    local gh_file=""
+    gh_file="$(mktemp "${TEMP_DIR}/debup-json-gh.XXXXXX")" || return 1
+    : > "$gh_file"
+    if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
+        local pkg="" repo=""
+        while IFS='|' read -r pkg repo || [[ -n "$pkg" ]]; do
+            [[ "$pkg" =~ ^# ]] && continue
+            [[ -n "$pkg" && -n "$repo" ]] || continue
+            local repo_path=""
+            repo_path="$(printf '%s' "$repo" | sed -E 's#^https?://github.com/##; s#/$##; s/\.git$//')"
+            local inst_version=""
+            inst_version="$(debup_json_installed_version "$pkg")"
+            local err_file2="" release_json="" fetch_status=0
+            err_file2="$(mktemp "${TEMP_DIR}/debup-json-fetch.XXXXXX")"
+            release_json="$(fetch_github_api "repos/${repo_path}/releases/latest" 15 2>"$err_file2")" || fetch_status=$?
+            if [[ "$fetch_status" -ne 0 ]]; then
+                complete=false
+                if [[ -z "$github_error" ]]; then
+                    github_error="$(head -n 1 "$err_file2" 2>/dev/null)"
+                    [[ -n "$github_error" ]] || github_error="GitHub API request failed for $repo_path"
+                fi
+                rm -f -- "$err_file2"
+                continue
+            fi
+            rm -f -- "$err_file2"
+            local latest_tag="" latest_version=""
+            latest_tag="$(jq -r '.tag_name // empty' <<< "$release_json")"
+            latest_version="$(normalize_gh_tag "$latest_tag")"
+            if [[ -n "$inst_version" && -n "$latest_version" ]] && dpkg --compare-versions "$latest_version" gt "$inst_version" 2>/dev/null; then
+                jq -cn --arg name "$pkg" --arg repo "$repo_path" --arg inst "$inst_version" --arg avail "$latest_version" \
+                    '{name: $name, repo: $repo, installed_version: $inst, available_version: $avail}' >> "$gh_file"
+            fi
+        done < "$SOURCES_FILE"
+    fi
+    local gh_json="[]"
+    gh_json="$(jq -s -c '.' "$gh_file")"
+    rm -f -- "$gh_file"
+    local complete_json=false
+    [[ "$complete" == "true" ]] && complete_json=true
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson apt "$apt_json" --argjson github "$gh_json" \
+        --arg apt_error "$apt_error" --arg github_error "$github_error" --argjson complete "$complete_json" \
+        '{schema: $schema, command: "updates", apt: $apt, github: $github,
+          errors: {apt: (if $apt_error == "" then null else $apt_error end),
+                   github: (if $github_error == "" then null else $github_error end)},
+          complete: $complete}'
+    [[ "$complete" == "true" ]]
+}
+
+debup_stats_json() {
+    local apt_total=0
+    apt_total="$(dpkg-query -f '${binary:Package}\n' -W 2>/dev/null | wc -l | tr -d ' ')"
+    local tracked_names_json="[]"
+    local tracked_count=0
+    if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
+        tracked_names_json="$(grep -v '^[[:space:]]*#' "$SOURCES_FILE" | cut -d'|' -f1 | jq -R -s 'split("\n") | map(select(length > 0))')"
+        tracked_count="$(grep -vc '^[[:space:]]*#' "$SOURCES_FILE" 2>/dev/null || true)"
+    fi
+    local pinned_count=0
+    pinned_count="$(apt-mark showhold 2>/dev/null | wc -l | tr -d ' ')"
+    local cache_bytes=0
+    if [[ -d "$CACHE_API_DIR" ]]; then
+        cache_bytes="$(du -sb "$CACHE_API_DIR" 2>/dev/null | cut -f1)"
+        [[ "$cache_bytes" =~ ^[0-9]+$ ]] || cache_bytes=0
+    fi
+    local catalog_entries=0
+    local catalog_path="${SCRIPT_DIR}/../share/debup/curated_db.txt"
+    if [[ -r "$catalog_path" ]]; then
+        catalog_entries="$(wc -l < "$catalog_path" | tr -d ' ')"
+    fi
+    local rate_headers="" rate_status=0 gh_rem="" gh_limit="" gh_reset=""
+    rate_headers="$(curl -s -D - -o /dev/null --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 "${AUTH_HEADER[@]}" "https://api.github.com/rate_limit" 2>/dev/null)" || rate_status=$?
+    if [[ "$rate_status" -eq 0 ]]; then
+        gh_rem="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-remaining:' | tr -d '\r' | awk '{print $2}')"
+        gh_limit="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-limit:' | tr -d '\r' | awk '{print $2}')"
+        gh_reset="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-reset:' | tr -d '\r' | awk '{print $2}')"
+    fi
+    local network_ok=false
+    [[ -n "$gh_rem" && -n "$gh_limit" ]] && network_ok=true
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
+        --argjson apt_total "$(json_number_or_null "$apt_total")" \
+        --argjson tracked_names "$tracked_names_json" --arg tracked_count "$tracked_count" \
+        --arg pinned "$pinned_count" --arg cache_bytes "$cache_bytes" --arg catalog_entries "$catalog_entries" \
+        --arg gh_rem "$gh_rem" --arg gh_limit "$gh_limit" --arg gh_reset "$gh_reset" \
+        --argjson network_ok "$(json_bool "$network_ok")" \
+        '{schema: $schema, command: "stats",
+          apt_packages: $apt_total,
+          github_tracked: {count: ($tracked_count | tonumber), names: $tracked_names},
+          pinned: ($pinned | tonumber), cache_size_bytes: ($cache_bytes | tonumber),
+          catalog: {entries: ($catalog_entries | tonumber)},
+          quota: (if $gh_rem == "" then null else {remaining: ($gh_rem | tonumber), limit: ($gh_limit | tonumber), reset_at: ($gh_reset | tonumber)} end),
+          network_ok: $network_ok, complete: true}'
+}
+
 debup_clean() {
     echo -e "${BLUE}---------------------------------------${NC}"
     printf "${BLUE}::${NC} ${CYAN}%b${NC}\n" "${MSG_CLEANING_CACHE:-Cleaning APT cache and temporary files...}"
@@ -1614,6 +2283,36 @@ debup_remove() {
         printf "${RED}✖ %b${NC}\n" "$(printf "$MSG_APT_PURGE_FAIL" "${PKG}")"
     fi
 }
+
+if [ "$JSON_MODE" = "true" ]; then
+    case "${1:-}" in
+        search|-s)
+            shift
+            debup_search_json "$@"
+            exit $?
+            ;;
+        info|show|-f)
+            debup_info_json "${2:-}"
+            exit $?
+            ;;
+        list|-l)
+            debup_list_json
+            exit $?
+            ;;
+        update|-v|"")
+            debup_updates_json
+            exit $?
+            ;;
+        stats|--stats|-S)
+            debup_stats_json
+            exit $?
+            ;;
+        *)
+            debup_json_unsupported "${1:-}"
+            exit 2
+            ;;
+    esac
+fi
 
 case "$1" in
     add|install|-a|-i)

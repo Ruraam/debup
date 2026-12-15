@@ -10,6 +10,7 @@ on:
       - "scripts/sync_catalog.sh"
       - "tests/test_sync_catalog.sh"
       - "tests/test_search.sh"
+      - "tests/test_debup_json.sh"
       - "tests/test_package_validation.sh"
       - "tests/test_api_cache.sh"
       - "curated_db.txt"
@@ -29,6 +30,7 @@ on:
       - "scripts/sync_catalog.sh"
       - "tests/test_sync_catalog.sh"
       - "tests/test_search.sh"
+      - "tests/test_debup_json.sh"
       - "tests/test_package_validation.sh"
       - "tests/test_api_cache.sh"
       - "curated_db.txt"
@@ -65,11 +67,13 @@ jobs:
           bash -n scripts/sync_catalog.sh
           bash -n tests/test_sync_catalog.sh
           bash -n tests/test_search.sh
+          bash -n tests/test_debup_json.sh
           bash -n tests/test_package_validation.sh
           bash -n tests/test_api_cache.sh
           bash -n debup-pkg/usr/local/share/debup/api_cache.sh
           bash -n debup-pkg/usr/local/share/debup/search.sh
           bash -n debup-pkg/usr/local/share/debup/package_validation.sh
+          bash -n debup-pkg/usr/local/share/debup/json.sh
           bash -n tests/test_package_scripts.sh
           bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
@@ -84,10 +88,12 @@ jobs:
           shellcheck --severity=error scripts/sync_catalog.sh
           shellcheck --severity=error tests/test_sync_catalog.sh
           shellcheck --severity=error tests/test_search.sh
+          shellcheck --severity=error tests/test_debup_json.sh
           shellcheck --severity=error tests/test_package_validation.sh
           shellcheck --severity=error tests/test_api_cache.sh
           shellcheck --severity=error debup-pkg/usr/local/share/debup/api_cache.sh
           shellcheck --severity=error debup-pkg/usr/local/share/debup/search.sh
+          shellcheck --severity=error debup-pkg/usr/local/share/debup/json.sh
           shellcheck --severity=error debup-pkg/usr/local/share/debup/package_validation.sh
           shellcheck --severity=error tests/test_package_scripts.sh
           shellcheck --severity=error tests/test_cli_function_scope.sh
@@ -108,6 +114,9 @@ jobs:
 
       - name: Test curated search catalog
         run: bash tests/test_search.sh
+
+      - name: Test JSON API
+        run: bash tests/test_debup_json.sh
 
       - name: Test catalog synchronization
         run: bash tests/test_sync_catalog.sh
@@ -244,6 +253,7 @@ jobs:
           bash -n scripts/sync_catalog.sh
           bash -n tests/test_sync_catalog.sh
           bash -n tests/test_search.sh
+          bash -n tests/test_debup_json.sh
           bash -n tests/test_package_validation.sh
           bash -n tests/test_api_cache.sh
           bash -n tests/test_package_scripts.sh
@@ -256,6 +266,7 @@ jobs:
           bash -n debup-pkg/usr/local/share/debup/api_cache.sh
           bash -n debup-pkg/usr/local/share/debup/search.sh
           bash -n debup-pkg/usr/local/share/debup/package_validation.sh
+          bash -n debup-pkg/usr/local/share/debup/json.sh
 
       - name: Run regression suites
         shell: bash
@@ -264,6 +275,7 @@ jobs:
           bash tests/test_package_validation.sh
           bash tests/test_api_cache.sh
           bash tests/test_search.sh
+          bash tests/test_debup_json.sh
           bash tests/test_sync_catalog.sh
           bash tests/test_package_scripts.sh
           bash tests/test_cli_function_scope.sh
@@ -346,6 +358,7 @@ jobs:
               bash -n tests/test_package_validation.sh
               bash -n tests/test_api_cache.sh
               bash -n tests/test_search.sh
+              bash -n tests/test_debup_json.sh
               bash -n tests/test_sync_catalog.sh
               bash -n tests/test_package_scripts.sh
               bash -n tests/test_cli_function_scope.sh
@@ -358,6 +371,7 @@ jobs:
               bash tests/test_package_validation.sh
               bash tests/test_api_cache.sh
               bash tests/test_search.sh
+              bash tests/test_debup_json.sh
               bash tests/test_sync_catalog.sh
               bash tests/test_package_scripts.sh
               bash tests/test_cli_function_scope.sh
