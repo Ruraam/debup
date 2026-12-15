@@ -27,7 +27,42 @@ example DebAI-Launcher) never parse terminal text. Text mode without
 | List | `dbp --json list` | Tracked GitHub packages with latest-version probes. |
 | Updates | `dbp --json update` (alias `-v`, empty command) | Only available updates; `-d` skips the APT refresh. |
 | Stats | `dbp --json stats` | Counts, cache, catalog size, GitHub quota/network. |
-| Install / upgrade / remove / inspect / token / pin / unpin / clean / help | — | Refused with exit 2 and `{"error":"json_not_supported"}` until their JSON forms land; nothing is executed. |
+| Inspect | `dbp --json inspect <owner/repo>` | Downloads the compatible `.deb` and returns metadata, maintainer scripts and file list. |
+| Install (plan) | `dbp --json install <target>` | **Plans only, never applies.** See Transactions below. |
+| Install (apply) | `dbp --json install --apply <transaction_id>` | Re-verifies fingerprint/state, then applies. |
+| Update one (plan) | `dbp --json update <package>` | Plan for a tracked package's GitHub update. |
+| Upgrade (plan/apply) | `dbp --json upgrade [--apply <id>]` | Global plan: APT dist-upgrade simulation + per-package subplans. |
+| Remove (plan/apply) | `dbp --json remove <package> [--apply <id>]` | Purge plan with removals list; protected packages refused. |
+| History | `dbp --json history [show [<id>]] [--limit <n>]` | JSON-Lines journal written by every transaction path. |
+| Doctor | `dbp --json doctor` | dpkg audit, locks, sources, catalog, quota, history checks. |
+| Undo (dry-run) | `dbp --json undo --dry-run` | Proposal to reinstall the previous GitHub version; never applies. |
+| Token / pin / unpin / clean / help | — | Refused with exit 2 and `{"error":"json_not_supported"}`; nothing is executed. |
+
+## Transactions (plan → apply)
+
+Plan commands emit NDJSON stage events on stdout
+(`{"event":"stage","stage":"resolving|validating|simulating|plan_ready","transaction_id":…}`),
+download and validate the selected `.deb`, run the real APT
+simulation, refuse removal plans and protected removals, stage the
+package under `/var/lib/debup/plans/<id>.deb`, and persist
+`<id>.json` with versions, sources, SHA-256 of the staged file (when
+a checksum/publisher file exists it is verified at plan time,
+exactly as in text mode), the simulation fingerprint and
+`version_from`. The final stdout line is the envelope
+`{schema, command, action:"plan", plan:{…}, applied:false,
+transaction_id, errors, complete}`.
+
+Apply re-verifies everything before touching the system: plan file
+exists, staged file checksum and metadata still match, the installed
+version is still `version_from`, and a fresh APT simulation hashes
+to the planned fingerprint. Any drift is refused with
+`code:"plan_stale"` and no changes. Applied plans are consumed
+(deleted); failed applies keep the plan for inspection. Global
+upgrade plans reference per-package subplan ids and apply them
+sequentially after the APT phase, each re-verified the same way.
+Every applied or failed transaction appends one JSON-Lines entry to
+`/var/lib/debup/history.jsonl` (`id, time, action, package, repo,
+source, old_version, new_version, success, error`).
 
 ## Search result fields
 
