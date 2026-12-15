@@ -1126,6 +1126,7 @@ debup_search() {
 
         local gh_valid=0
         local release_check_failed=0
+        local first_release_error=""
         local candidate_index=0
         local candidate_repo candidate_stars_value candidate_desc candidate_expected_package check_release deb_assets compatible_debs chosen_asset release_id release_tag
 
@@ -1136,13 +1137,21 @@ debup_search() {
             candidate_index=$((candidate_index + 1))
 
             local candidate_fetch_status=0
-            check_release=$(fetch_github_api "repos/${candidate_repo}/releases/latest" 10) || candidate_fetch_status=$?
+            # Per-candidate API diagnostics are captured, not printed: a
+            # search probes many repositories, and identical failures (for
+            # example an exhausted anonymous quota) reproduced once per
+            # candidate are spam. The first genuine failure is reported
+            # once after the loop, together with the failure count below.
+            check_release=$(fetch_github_api "repos/${candidate_repo}/releases/latest" 10 2>"$TEMP_DIR/release-fetch.err") || candidate_fetch_status=$?
             if [ "$candidate_fetch_status" -ne 0 ]; then
                 # HTTP 404 means this repository simply has no releases:
                 # the normal case for most name-search hits, not a failed
                 # verification. Only genuine API failures are counted.
                 if [ "$candidate_fetch_status" -ne "$DEBUP_GITHUB_NOT_FOUND_RC" ]; then
                     release_check_failed=$((release_check_failed + 1))
+                    if [ -z "$first_release_error" ]; then
+                        first_release_error=$(head -n 1 "$TEMP_DIR/release-fetch.err" 2>/dev/null) || first_release_error=""
+                    fi
                 fi
                 continue
             fi
@@ -1188,6 +1197,9 @@ debup_search() {
             fi
         done
 
+        if [ -n "$first_release_error" ]; then
+            printf " ${YELLOW}%s${NC}\n" "$first_release_error" >&2
+        fi
         if [ "$gh_valid" -eq 0 ]; then
             if [ "$release_check_failed" -gt 0 ]; then
                 printf " ${YELLOW}GitHub release verification was incomplete; no package was selected.${NC}\n" >&2

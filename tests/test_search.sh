@@ -203,5 +203,21 @@ actual="$(truncate_for_display "$raw_text" 5)"
     exit 1
 }
 
+# Candidate probing in debup_search must capture per-repository API
+# diagnostics and report the first genuine failure only once (with the
+# failure count), instead of repeating one line per candidate.
+grep -Fq 'first_release_error=' "$DBP_FILE" || {
+    printf 'FAIL: search does not retain the first release-fetch error\n' >&2
+    exit 1
+}
+grep -Fq '2>"$TEMP_DIR/release-fetch.err"' "$DBP_FILE" || {
+    printf 'FAIL: search candidate fetches are not captured for deduplication\n' >&2
+    exit 1
+}
+grep -Fq 'printf " ${YELLOW}%s${NC}\n" "$first_release_error"' "$DBP_FILE" || {
+    printf 'FAIL: search does not report the retained release-fetch error\n' >&2
+    exit 1
+}
+
 printf 'PASS: curated lookup, apt ranking, strict ordered multi-selection parsing, and search output rendering
 '
