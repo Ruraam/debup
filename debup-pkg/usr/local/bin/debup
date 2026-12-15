@@ -1685,8 +1685,28 @@ debup_search_json() {
                 local tmp_meta=""
                 tmp_meta="$(mktemp "${TEMP_DIR}/debup-json-apt.XXXXXX")"
                 apt-cache policy "${apt_names[@]}" 2>/dev/null | awk '
-                    /^[^ ]/ { pkg = $1; sub(/:$/, "", pkg) }
-                    /Candidate:/ { if ($2 != "(none)") print pkg "\t" $2 }
+                    /^[^ ]/ { pkg = $1; sub(/:$/, "", pkg); next }
+                    /Candidate:/ { if ($2 != "(none)") cand[pkg] = $2; next }
+                    {
+                        line = $0
+                        sub(/^ +/, "", line)
+                        sub(/^\*\*\* /, "", line)
+                        n = split(line, parts, " ")
+                        if (n == 2 && parts[2] ~ /^[0-9]+$/ && parts[1] ~ /^[0-9]/) {
+                            pending_pkg = pkg; pending_ver = parts[1]; pending_prio = parts[2] + 0
+                            next
+                        }
+                        if (pending_pkg != "") {
+                            if ($0 !~ /\/var\/lib\/dpkg\/status/) {
+                                if (!(pending_pkg in repo_ver) || pending_prio > repo_prio[pending_pkg]) {
+                                    repo_ver[pending_pkg] = pending_ver
+                                    repo_prio[pending_pkg] = pending_prio
+                                }
+                            }
+                            pending_pkg = ""
+                        }
+                    }
+                    END { for (p in cand) print p "\t" ((p in repo_ver) ? repo_ver[p] : cand[p]) }
                 ' > "$tmp_meta"
                 local meta_name meta_value
                 while IFS=$'\t' read -r meta_name meta_value; do
@@ -1697,20 +1717,47 @@ debup_search_json() {
                     /^Package: / { pkg = substr($0, 10) }
                     /^Architecture: / { arch = substr($0, 15) }
                     /^Size: / { size = substr($0, 7) }
-                    /^$/ { if (pkg != "") print pkg "\t" arch "\t" size; pkg = ""; arch = ""; size = "" }
-                    END { if (pkg != "") print pkg "\t" arch "\t" size }
+                    /^Version: / { ver = substr($0, 10) }
+                    /^$/ { if (pkg != "") print pkg "\t" arch "\t" size "\t" ver; pkg = ""; arch = ""; size = ""; ver = "" }
+                    END { if (pkg != "") print pkg "\t" arch "\t" size "\t" ver }
                 ' > "$tmp_meta"
-                local meta_arch meta_size
-                while IFS=$'\t' read -r meta_name meta_arch meta_size; do
+                local -A apt_show_ver=()
+                local meta_arch meta_size meta_ver
+                while IFS=$'\t' read -r meta_name meta_arch meta_size meta_ver; do
                     [[ -n "$meta_name" ]] || continue
                     apt_show_arch["$meta_name"]="$meta_arch"
                     apt_show_size["$meta_name"]="$meta_size"
+                    apt_show_ver["$meta_name"]="$meta_ver"
                 done < "$tmp_meta"
                 : > "$tmp_meta"
                 dpkg-query -W -f='${Package}\t${Version}\n' "${apt_names[@]}" 2>/dev/null > "$tmp_meta" || true
                 while IFS=$'\t' read -r meta_name meta_value; do
                     [[ -n "$meta_name" ]] && apt_installed_map["$meta_name"]="$meta_value"
                 done < "$tmp_meta"
+                local -a repo_diff_specs=()
+                local diff_name
+                for diff_name in "${apt_names[@]}"; do
+                    if [[ -n "${apt_versions[$diff_name]:-}" && "${apt_versions[$diff_name]}" != "${apt_show_ver[$diff_name]:-}" ]]; then
+                        repo_diff_specs+=("$diff_name=${apt_versions[$diff_name]}")
+                    fi
+                done
+                if [[ "${#repo_diff_specs[@]}" -gt 0 ]]; then
+                    : > "$tmp_meta"
+                    apt-cache show "${repo_diff_specs[@]}" 2>/dev/null | awk '
+                        /^Package: / { pkg = substr($0, 10) }
+                        /^Architecture: / { arch = substr($0, 15) }
+                        /^Size: / { size = substr($0, 7) }
+                        /^Version: / { ver = substr($0, 10) }
+                        /^$/ { if (pkg != "") print pkg "\t" arch "\t" size "\t" ver; pkg = ""; arch = ""; size = ""; ver = "" }
+                        END { if (pkg != "") print pkg "\t" arch "\t" size "\t" ver }
+                    ' > "$tmp_meta"
+                    while IFS=$'\t' read -r meta_name meta_arch meta_size meta_ver; do
+                        [[ -n "$meta_name" ]] || continue
+                        apt_show_arch["$meta_name"]="$meta_arch"
+                        apt_show_size["$meta_name"]="$meta_size"
+                        apt_show_ver["$meta_name"]="$meta_ver"
+                    done < "$tmp_meta"
+                fi
                 rm -f -- "$tmp_meta"
                 local apt_name
                 for apt_name in "${apt_names[@]}"; do
@@ -3116,6 +3163,81 @@ debup_inspect_json() {
           errors: [], complete: true}'
 }
 
+debup_catalog_entries_json() {
+    local limit="${1:-0}"
+    local catalog_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
+    if [[ ! -r "$catalog_file" ]]; then
+        printf '[]'
+        return 0
+    fi
+    awk -F'|' -v limit="$limit" '
+        (NF != 3 && NF != 4) || $2 != "github" { next }
+        $1 !~ /^[a-z0-9][a-z0-9+.-]*$/ { next }
+        $3 !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/ { next }
+        NF == 4 && $4 !~ /^[a-z0-9][a-z0-9+.-]*$/ { next }
+        {
+            count++
+            if (limit > 0 && count > limit) exit
+            printf "%s\t%s\t%s\n", $1, $3, (NF == 4 ? $4 : "")
+        }
+    ' "$catalog_file" | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], repo: .[1], source: "catalog", expected_package: (if .[2] == "" then null else .[2] end)})'
+}
+
+debup_catalog_text() {
+    local limit=0 prev="" arg
+    for arg in "$@"; do
+        if [[ "$prev" == "--limit" ]]; then
+            limit="$arg"
+            prev=""
+            continue
+        fi
+        case "$arg" in
+            --limit) prev="--limit" ;;
+            --limit=*) limit="${arg#--limit=}" ;;
+            *)
+                echo -e "${RED}Usage: dbp catalog [--limit <n>]${NC}" >&2
+                return 2
+                ;;
+        esac
+    done
+    if [[ "$prev" == "--limit" || ! "$limit" =~ ^[0-9]+$ ]]; then
+        echo -e "${RED}Usage: dbp catalog [--limit <n>]${NC}" >&2
+        return 2
+    fi
+    local entries_json=""
+    entries_json="$(debup_catalog_entries_json "$limit")"
+    printf '%s\n' "$entries_json" | jq -r '.[] | "\(.name)\t\(.repo)"' 2>/dev/null || echo "Catalog unavailable."
+}
+
+debup_catalog_json_cmd() {
+    local limit=0 prev="" arg
+    for arg in "$@"; do
+        if [[ "$prev" == "--limit" ]]; then
+            limit="$arg"
+            prev=""
+            continue
+        fi
+        case "$arg" in
+            --limit) prev="--limit" ;;
+            --limit=*) limit="${arg#--limit=}" ;;
+            *)
+                jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
+                    '{schema: $schema, command: "catalog", entries: [], errors: [{source: "usage", message: "usage: catalog [--limit <n>]"}], complete: false}'
+                return 2
+                ;;
+        esac
+    done
+    if [[ "$prev" == "--limit" || ! "$limit" =~ ^[0-9]+$ ]]; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
+            '{schema: $schema, command: "catalog", entries: [], errors: [{source: "usage", message: "usage: catalog [--limit <n>]"}], complete: false}'
+        return 2
+    fi
+    local entries_json=""
+    entries_json="$(debup_catalog_entries_json "$limit")"
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson entries "$entries_json" \
+        '{schema: $schema, command: "catalog", entries: $entries, errors: [], complete: true}'
+}
+
 debup_history_log() {
     local action="$1" package_name="$2" repo="$3" source="$4" old_version="$5" new_version="$6" success="$7" error="$8"
     if [[ -z "$source" ]]; then
@@ -3624,6 +3746,11 @@ if [ "$JSON_MODE" = "true" ]; then
             debup_stats_json
             exit $?
             ;;
+        catalog)
+            shift
+            debup_catalog_json_cmd "$@"
+            exit $?
+            ;;
         history)
             shift
             debup_history_json "$@"
@@ -3885,6 +4012,11 @@ case "$1" in
         printf "I use ${RED}Debian${NC} btw.\n"
         printf "All the stability of ${RED}Debian${NC}, all the speed and comfort of ${BLUE}Arch${NC}.\n"
         debup_check_updates
+        ;;
+
+    catalog)
+        shift
+        debup_catalog_text "$@"
         ;;
 
     history)

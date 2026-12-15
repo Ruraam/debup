@@ -66,7 +66,7 @@ case "${1:-}" in
         shift
         for name in "$@"; do
             case "$name" in
-                fastfetch) printf '%s\n' 'fastfetch:' '  Candidate: 2.40.4+dfsg-1' ;;
+                fastfetch) printf '%s\n' 'fastfetch:' '  Installed: 9.9.9' '  Candidate: 9.9.9' '  Version table:' ' *** 9.9.9 100' '        100 /var/lib/dpkg/status' '     2.40.4+dfsg-1 500' '        500 https://deb.debian.org/debian trixie/main arm64 Packages' ;;
                 hyfetch) printf '%s\n' 'hyfetch:' '  Candidate: 1.99.0-1.1' ;;
                 *) printf '%s\n' "$name:" '  Candidate: (none)' ;;
             esac
@@ -284,7 +284,7 @@ GITHUB_TOKEN=""
 run_json --json search fastfetch
 [[ "$JSON_RC" -eq 0 ]] || fail "search exit code $JSON_RC"
 jq_assert '.schema == 1 and .command == "search" and .complete == true' "search envelope"
-jq_assert '.results[] | select(.source == "apt" and .name == "fastfetch") | .version_installed == "2.40.4+dfsg-1" and .state == "installed" and (.actions | index("remove")) != null' "apt fastfetch entry"
+jq_assert '.results[] | select(.source == "apt" and .name == "fastfetch") | .version_installed == "2.40.4+dfsg-1" and .version_available == "2.40.4+dfsg-1" and .state == "installed" and (.actions | index("remove")) != null' "apt fastfetch entry (repo candidate excludes dpkg status version)"
 jq_assert '.results[] | select(.source == "catalog") | .repo == "fastfetch-cli/fastfetch" and .version_available == "2.72.0" and .state == "update_available" and (.actions | index("update")) != null and (.limitations | index("publisher_checksum_unavailable")) != null' "catalog fastfetch entry"
 jq_assert '.results[] | select(.source == "github" and .repo == "veeso/termscp") | .version_available == "1.2.4" and .version_installed == "1.2.3-1" and (.limitations | index("publisher_checksum_unavailable")) == null' "github termscp entry"
 if jq -e '.results[] | select(.repo == "someone/fastfetch-fork")' "$OUT_FILE" >/dev/null 2>&1; then
@@ -450,6 +450,18 @@ jq_assert '.data.maintainer_scripts.postinst.content | contains("fixture-fastfet
 jq_assert '.data.files | index("./usr/share/doc/fastfetch/data.txt") != null' "inspect file list"
 sha_len="$(jq -r '.data.sha256 | length' "$OUT_FILE")"
 [[ "$sha_len" == "64" ]] || fail "inspect sha256 length $sha_len"
+
+# --- catalog browse (no network) ------------------------------------------------------
+run_json --json catalog --limit 3
+[[ "$JSON_RC" -eq 0 ]] || fail "catalog limit exit code"
+jq_assert '.entries | length == 3' "catalog limit"
+jq_assert '.entries[0].name == "activitywatch" and .entries[0].source == "catalog" and (.entries[0].repo | contains("/"))' "catalog first entry"
+run_json --json catalog
+catalog_total="$(wc -l < "$TEST_DIR/tree/usr/local/share/debup/curated_db.txt" | tr -d ' ')"
+jq_assert ".entries | length == $catalog_total" "catalog full length"
+run_json catalog --limit 2
+[[ "$JSON_RC" -eq 0 ]] || fail "catalog text exit code"
+[[ "$(wc -l < "$OUT_FILE")" -eq 2 ]] || fail "catalog text line count"
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"
