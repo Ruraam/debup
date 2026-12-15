@@ -25,7 +25,7 @@ die() {
     exit 1
 }
 
-for command in git awk sort mktemp; do
+for command in git awk sed sort mktemp; do
     command -v "$command" >/dev/null 2>&1 || die "Required command not found: $command"
 done
 
@@ -78,6 +78,11 @@ for recipe in "${recipe_files[@]}"; do
         }
     ' "$recipe")"
 
+    # A few upstream recipes quote the same literal with single quotes.
+    if [[ -z "$github_repo" ]]; then
+        github_repo="$(sed -n "s/^[[:space:]]*get_github_releases[[:space:]][[:space:]]*'\([A-Za-z0-9_.-][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-][A-Za-z0-9_.-]*\)'.*/\1/p" "$recipe" | awk 'NR == 1')"
+    fi
+
     if [[ -n "$github_repo" && "$github_repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
         mapped_identity="${expected_package_mappings[$package_name]:-}"
         if [[ "$mapped_identity" == "${github_repo}|"* ]]; then
@@ -94,6 +99,15 @@ for recipe in "${recipe_files[@]}"; do
     # dedicated validation, integrity, and update-tracking implementation.
 
 done
+
+# Merge maintainer-curated extras that upstream deb-get does not carry
+# (for example debup's own ecosystem packages). The same validation below
+# applies to them; a malformed or conflicting entry fails the sync and
+# preserves the previous catalog.
+EXTRAS_FILE="${REPO_ROOT}/curated_extras.txt"
+if [[ -r "$EXTRAS_FILE" ]]; then
+    awk '/^[[:space:]]*(#|$)/ { next } { print }' "$EXTRAS_FILE" >> "$TMP_CATALOG"
+fi
 
 if [[ -s "$TMP_CATALOG" ]]; then
     LC_ALL=C sort -u -o "$TMP_CATALOG" "$TMP_CATALOG" ||
