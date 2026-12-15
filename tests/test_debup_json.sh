@@ -42,6 +42,19 @@ termscp_sha="$(sha256sum "$TEST_DIR/termscp.deb" | awk '{print $1}')"
     printf '%s  %s\n' "$termscp_sha" 'termscp_1.2.4-1_armhf.deb'
 } > "$TEST_DIR/termscp-checksums.txt"
 
+# Report root for the effective-UID check so ELEVATE stays empty and the
+# fake apt-get/dpkg-query in PATH are the ones that run (sudo would reset
+# PATH via secure_path). All file operations stay inside TEST_DIR through
+# the copied tree's redirected paths and the history/plan env overrides.
+cat > "$TEST_DIR/fakebin/id" <<'FAKE'
+#!/usr/bin/env bash
+if [[ "$*" == "-ru" ]]; then
+    printf '0\n'
+else
+    exec /usr/bin/id "$@"
+fi
+FAKE
+
 cat > "$TEST_DIR/fakebin/apt-cache" <<'FAKE'
 #!/usr/bin/env bash
 set -u
