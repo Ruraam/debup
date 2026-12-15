@@ -33,6 +33,7 @@ example DebAI-Launcher) never parse terminal text. Text mode without
 | Update one (plan) | `dbp --json update <package>` | Plan for a tracked package's GitHub update. |
 | Upgrade (plan/apply) | `dbp --json upgrade [--apply <id>]` | Global plan: APT dist-upgrade simulation + per-package subplans. |
 | Remove (plan/apply) | `dbp --json remove <package> [--apply <id>]` | Purge plan with removals list; protected packages refused. |
+| Catalog | `dbp --json catalog [--limit <n>]` | Network-free listing of the curated catalog entries (`name`, `repo`, `expected_package`). |
 | History | `dbp --json history [show [<id>]] [--limit <n>]` | JSON-Lines journal written by every transaction path. |
 | Doctor | `dbp --json doctor` | dpkg audit, locks, sources, catalog, quota, history checks. |
 | Undo (dry-run) | `dbp --json undo --dry-run` | Proposal to reinstall the previous GitHub version; never applies. |
