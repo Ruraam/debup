@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 IFS=$'\n\t'
+umask 022
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TEST_DIR="$(mktemp -d)"
@@ -15,6 +16,31 @@ chmod 0755 "$TEST_DIR/tree/usr/local/bin/dbp"
 DBP_COPY="$TEST_DIR/tree/usr/local/bin/dbp"
 printf 'debup|Ruraam/debup\ntermscp|veeso/termscp\n' > "$TEST_DIR/etc/debup/sources.list"
 : > "$TEST_DIR/etc/debup/.keep"
+
+make_fixture_deb() {
+    local name="$1" version="$2"
+    local src="$TEST_DIR/fixsrc-$name"
+    mkdir -p "$src/DEBIAN" "$src/usr/share/doc/$name"
+    cat > "$src/DEBIAN/control" <<EOF
+Package: $name
+Version: $version
+Architecture: all
+Maintainer: Fixture <test@example.invalid>
+Description: fixture package $name
+EOF
+    printf '#!/bin/sh\necho fixture-%s\n' "$name" > "$src/DEBIAN/postinst"
+    chmod 0755 "$src/DEBIAN/postinst"
+    printf 'data\n' > "$src/usr/share/doc/$name/data.txt"
+    dpkg-deb --build "$src" "$TEST_DIR/$name.deb" >/dev/null
+}
+make_fixture_deb fastfetch 2.72.0
+make_fixture_deb termscp 1.2.4-1
+termscp_sha="$(sha256sum "$TEST_DIR/termscp.deb" | awk '{print $1}')"
+{
+    printf '%s  %s\n' "$termscp_sha" 'termscp_1.2.4-1_arm64.deb'
+    printf '%s  %s\n' "$termscp_sha" 'termscp_1.2.4-1_amd64.deb'
+    printf '%s  %s\n' "$termscp_sha" 'termscp_1.2.4-1_armhf.deb'
+} > "$TEST_DIR/termscp-checksums.txt"
 
 cat > "$TEST_DIR/fakebin/apt-cache" <<'FAKE'
 #!/usr/bin/env bash
@@ -61,6 +87,7 @@ while (($#)); do
 done
 version_of() {
     case "$1" in
+        bash) printf '5.2.37-2+b10\n' ;;
         fastfetch) printf '2.40.4+dfsg-1\n' ;;
         termscp) printf '1.2.3-1\n' ;;
         debup) printf '4.2.3\n' ;;
@@ -93,6 +120,35 @@ FAKE
 
 cat > "$TEST_DIR/fakebin/apt-get" <<'FAKE'
 #!/usr/bin/env bash
+set -u
+printf 'apt-get %s\n' "$*" >> "${APT_MARKER:-/dev/null}"
+simulate=false
+for a in "$@"; do
+    case "$a" in
+        --simulate|-s) simulate=true ;;
+    esac
+done
+marker_dir="$(dirname "${APT_MARKER:-/tmp/apt-marker}")"
+if [[ "$simulate" == "true" ]]; then
+    if [[ " $* " == *" purge "* ]]; then
+        printf '%s\n' 'The following packages will be REMOVED:' '  libdep' 'Remv libdep [1.0]' 'Purg libdep [1.0]'
+    elif [[ " $* " == *" dist-upgrade "* ]]; then
+        if [[ -e "$marker_dir/simulate-v2" ]]; then
+            printf '%s\n' 'Inst bash (9.9.9 Debian:stable [amd64])'
+        else
+            printf '%s\n' 'Inst bash (5.2.37-2+b10 Debian:stable [amd64])'
+        fi
+    else
+        if [[ -e "$marker_dir/simulate-v2" ]]; then
+            printf '%s\n' 'Inst fixture (9.9.9 Debian:stable [all])'
+        else
+            printf '%s\n' 'Inst fixture (2.72.0 Debian:stable [all])'
+        fi
+    fi
+    [[ "${FAKE_APT_SIMULATE_FAIL:-}" != "1" ]] || exit 1
+    exit 0
+fi
+[[ "${FAKE_APT_FAIL:-}" != "1" ]] || exit 1
 exit 0
 FAKE
 
@@ -156,6 +212,18 @@ case "$url" in
     *api.github.com/repos/someone/fastfetch-fork/releases/latest*)
         emit '{"id":444,"tag_name":"v9.9.9","assets":[{"name":"fastfetch_9.9.9_arm64.deb","size":1,"browser_download_url":"https://github.com/someone/fastfetch-fork/releases/download/v9.9.9/fastfetch_9.9.9_arm64.deb"}]}' 200
         ;;
+    *github.com/fastfetch-cli/fastfetch/releases/download/*.deb)
+        [[ -z "$output" || "$output" == "/dev/null" ]] || cp "$FIXTURE_FASTFETCH" "$output"
+        [[ -z "$write_format" ]] || printf '200'
+        ;;
+    *github.com/veeso/termscp/releases/download/*.deb.sha256)
+        [[ -z "$output" || "$output" == "/dev/null" ]] || cp "$FIXTURE_CHECKSUMS" "$output"
+        [[ -z "$write_format" ]] || printf '200'
+        ;;
+    *github.com/veeso/termscp/releases/download/*.deb)
+        [[ -z "$output" || "$output" == "/dev/null" ]] || cp "$FIXTURE_TERMSCP" "$output"
+        [[ -z "$write_format" ]] || printf '200'
+        ;;
     *)
         emit '{"message":"Not Found"}' 404
         ;;
@@ -176,6 +244,8 @@ run_json() {
     reset_cache
     set +e
     env -i PATH="$TEST_DIR/fakebin:/usr/bin:/bin" HOME="$TEST_DIR/home" CURL_LOG="$CURL_LOG" \
+        APT_MARKER="$TEST_DIR/apt.log" \
+        FIXTURE_FASTFETCH="$TEST_DIR/fastfetch.deb" FIXTURE_TERMSCP="$TEST_DIR/termscp.deb" FIXTURE_CHECKSUMS="$TEST_DIR/termscp-checksums.txt" \
         DEBUP_HISTORY_FILE="$TEST_DIR/history.jsonl" DEBUP_PLAN_DIR="$TEST_DIR/plans" \
         FAKE_403_REPO="${FAKE_403_REPO:-}" GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" </dev/null
@@ -293,9 +363,80 @@ jq_assert '.checks[] | select(.name == "github_api") | .detail | contains("4999"
 jq_assert '.checks[] | select(.name == "history") | .detail | contains("apt_purge_failed")' "doctor history failure detail"
 
 # --- unsupported command ------------------------------------------------------------
-run_json --json install foo
+run_json --json token foo
 [[ "$JSON_RC" -eq 2 ]] || fail "unsupported exit code $JSON_RC"
-jq_assert '.error == "json_not_supported" and .command == "install"' "unsupported envelope"
+jq_assert '.error == "json_not_supported" and .command == "token"' "unsupported envelope"
+
+# --- transaction plan/apply: source-switch install ----------------------------------
+run_json --json install fastfetch-cli/fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "install plan exit code $JSON_RC"
+while IFS= read -r line; do
+    jq -e . <<< "$line" >/dev/null 2>&1 || fail "non-JSON line in transaction stdout: $line"
+done < "$OUT_FILE"
+jq_assert '(.plan.package == "fastfetch") and (.plan.version_to == "2.72.0") and (.plan.version_from == "2.40.4+dfsg-1") and (.plan.source_to == "github")' "install plan fields"
+plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+[[ -n "$plan_id" && -f "$TEST_DIR/plans/$plan_id.json" && -f "$TEST_DIR/plans/$plan_id.deb" ]] || fail "plan files were not persisted"
+if grep -q -- '--no-remove' "$TEST_DIR/apt.log" 2>/dev/null; then
+    fail "planning already applied a transaction"
+fi
+run_json --json install --apply "$plan_id"
+[[ "$JSON_RC" -eq 0 ]] || fail "install apply exit code $JSON_RC"
+jq_assert '.applied == true and .package == "fastfetch" and .transaction_id == "'"$plan_id"'"' "install apply envelope"
+grep -q -- '--no-remove install' "$TEST_DIR/apt.log" || fail "apply did not run the install"
+[[ ! -e "$TEST_DIR/plans/$plan_id.json" && ! -e "$TEST_DIR/plans/$plan_id.deb" ]] || fail "applied plan files were not cleaned up"
+jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.package == "fastfetch" and .success == true and .action == "update"' >/dev/null || fail "history entry for applied install missing"
+
+# --- stale plan is refused ------------------------------------------------------------
+run_json --json install veeso/termscp
+[[ "$JSON_RC" -eq 0 ]] || fail "termscp plan exit code $JSON_RC"
+stale_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+touch "$TEST_DIR/simulate-v2"
+installs_before="$(grep -c -- '--no-remove install' "$TEST_DIR/apt.log")"
+run_json --json install --apply "$stale_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "stale apply exit code $JSON_RC"
+jq_assert '.errors[0].code == "plan_stale"' "stale plan envelope"
+installs_after="$(grep -c -- '--no-remove install' "$TEST_DIR/apt.log")"
+[[ "$installs_before" == "$installs_after" ]] || fail "stale plan applied a transaction"
+rm -f "$TEST_DIR/simulate-v2"
+
+# --- remove plan/apply and protected refusal -------------------------------------------
+run_json --json remove termscp
+[[ "$JSON_RC" -eq 0 ]] || fail "remove plan exit code $JSON_RC"
+jq_assert '(.plan.action == "remove") and (.plan.removals | index("libdep") != null)' "remove plan fields"
+remove_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json remove --apply "$remove_id"
+[[ "$JSON_RC" -eq 0 ]] || fail "remove apply exit code $JSON_RC"
+grep -q 'apt-get purge -y termscp' "$TEST_DIR/apt.log" || fail "remove apply did not purge"
+run_json --json remove bash
+[[ "$JSON_RC" -eq 1 ]] || fail "protected remove exit code $JSON_RC"
+jq_assert '.errors[0].code == "protected_package"' "protected remove envelope"
+
+# --- single-package update plan/apply ---------------------------------------------------
+printf 'termscp|veeso/termscp\n' >> "$TEST_DIR/etc/debup/sources.list"
+run_json --json update termscp
+[[ "$JSON_RC" -eq 0 ]] || fail "update single plan exit code $JSON_RC"
+jq_assert '(.plan.package == "termscp") and (.plan.version_to == "1.2.4-1")' "update single plan"
+update_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json install --apply "$update_id"
+[[ "$JSON_RC" -eq 0 ]] || fail "update apply exit code $JSON_RC"
+
+# --- global upgrade plan/apply ------------------------------------------------------------
+run_json --json upgrade
+[[ "$JSON_RC" -eq 0 ]] || fail "upgrade plan exit code $JSON_RC"
+jq_assert '(.plan.action == "upgrade") and (.plan.subplans | length >= 1)' "upgrade plan fields"
+upgrade_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json upgrade --apply "$upgrade_id"
+[[ "$JSON_RC" -eq 0 ]] || fail "upgrade apply exit code $JSON_RC"
+grep -q 'dist-upgrade -y' "$TEST_DIR/apt.log" || grep -q 'dist-upgrade' "$TEST_DIR/apt.log" || fail "upgrade apply did not run dist-upgrade"
+
+# --- inspect -------------------------------------------------------------------------------
+run_json --json inspect fastfetch-cli/fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "inspect exit code $JSON_RC"
+jq_assert '.data.package == "fastfetch" and .data.version == "2.72.0"' "inspect data"
+jq_assert '.data.maintainer_scripts.postinst.content | contains("fixture-fastfetch")' "inspect script content"
+jq_assert '.data.files | index("./usr/share/doc/fastfetch/data.txt") != null' "inspect file list"
+sha_len="$(jq -r '.data.sha256 | length' "$OUT_FILE")"
+[[ "$sha_len" == "64" ]] || fail "inspect sha256 length $sha_len"
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"

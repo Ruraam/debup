@@ -2193,6 +2193,912 @@ debup_stats_json() {
           network_ok: $network_ok, complete: true}'
 }
 
+debup_tx_event() {
+    jq -cn --arg stage "$1" --arg transaction_id "${TXN_ID:-}" \
+        '{event: "stage", stage: $stage, transaction_id: (if $transaction_id == "" then null else $transaction_id end)}'
+}
+
+debup_tx_error_envelope() {
+    local command_name="$1" action_name="$2" message="$3" code="$4"
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg command "$command_name" --arg action "$action_name" \
+        --arg transaction_id "${TXN_ID:-}" --arg message "$message" --arg code "$code" \
+        '{schema: $schema, command: $command, action: $action, plan: null, applied: false,
+          transaction_id: (if $transaction_id == "" then null else $transaction_id end),
+          errors: [{source: "debup", message: $message, code: $code}], complete: false}'
+}
+
+debup_tx_new_id() {
+    local rand=""
+    rand="$(head -c 3 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    [[ -n "$rand" ]] || rand="$RANDOM$RANDOM"
+    printf '%s-%s-%s' "$(date +%Y%m%d%H%M%S)" "$$" "$rand"
+}
+
+debup_tx_ensure_plan_dir() {
+    if [[ ! -d "$PLAN_DIR" ]]; then
+        $ELEVATE mkdir -p "$PLAN_DIR" >/dev/null 2>&1 || return 1
+    fi
+}
+
+debup_tx_fingerprint() {
+    printf '%s\n%s' "$1" "$2" | sha256sum | cut -d' ' -f1
+}
+
+debup_tx_write_plan() {
+    local plan_json="$1"
+    local tmp_file="${PLAN_DIR}/.${TXN_ID}.tmp"
+    printf '%s\n' "$plan_json" | $ELEVATE tee "$tmp_file" >/dev/null 2>&1 || return 1
+    $ELEVATE mv -f -- "$tmp_file" "${PLAN_DIR}/${TXN_ID}.json" >/dev/null 2>&1
+}
+
+debup_tx_load_plan() {
+    local txn_id="$1"
+    [[ "$txn_id" =~ ^[A-Za-z0-9-]{8,80}$ ]] || return 1
+    [[ -f "${PLAN_DIR}/${txn_id}.json" ]] || return 1
+    TXN_PLAN_JSON="$(cat "${PLAN_DIR}/${txn_id}.json")"
+    jq -e 'type == "object" and (.transaction_id | type == "string")' <<< "$TXN_PLAN_JSON" >/dev/null 2>&1
+}
+
+debup_tx_delete_plan() {
+    local txn_id="$1"
+    [[ "$txn_id" =~ ^[A-Za-z0-9-]{8,80}$ ]] || return 0
+    rm -f -- "${PLAN_DIR}/${txn_id}.json" "${PLAN_DIR}/${txn_id}.deb" 2>/dev/null || $ELEVATE rm -f -- "${PLAN_DIR}/${txn_id}.json" "${PLAN_DIR}/${txn_id}.deb" 2>/dev/null || true
+}
+
+debup_tx_plan_envelope() {
+    local command_name="$1" complete="$2"
+    local complete_json=false
+    [[ "$complete" == "true" ]] && complete_json=true
+    local errors_json="[]"
+    errors_json="$(jq -s -c '.' "$DEBUP_JSON_ERRORS_FILE" 2>/dev/null || printf '[]')"
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg command "$command_name" --argjson plan "$TXN_PLAN_JSON" \
+        --argjson errors "$errors_json" --argjson complete "$complete_json" \
+        '{schema: $schema, command: $command, action: "plan", plan: $plan, applied: false, transaction_id: $plan.transaction_id, errors: $errors, complete: $complete}'
+}
+
+debup_tx_build_github_install_plan() {
+    local repo_target="$1" expected_pkg="${2:-}"
+    TXN_ID="$(debup_tx_new_id)"
+    debup_tx_event "resolving"
+    local tag="" repo_path=""
+    if [[ "$repo_target" == *"@"* ]]; then
+        tag="${repo_target##*@}"
+        repo_target="${repo_target%@*}"
+    fi
+    repo_path="$(printf '%s' "$repo_target" | sed -E 's#^https?://github.com/##; s#/$##; s#\.git$##')"
+    if [[ ! "$repo_path" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+        TXN_ERROR="invalid GitHub repository identifier"
+        TXN_ERROR_CODE="invalid_target"
+        return 1
+    fi
+    local api_url="repos/${repo_path}/releases/latest"
+    if [[ -n "$tag" ]]; then
+        local encoded_tag=""
+        encoded_tag="$(printf '%s' "$tag" | jq -sRr @uri 2>/dev/null)" || encoded_tag=""
+        [[ -n "$encoded_tag" ]] || { TXN_ERROR="failed to encode the release tag"; TXN_ERROR_CODE="invalid_target"; return 1; }
+        api_url="repos/${repo_path}/releases/tags/${encoded_tag}"
+    fi
+    local err_file="" release_json="" fetch_status=0
+    err_file="$(mktemp "${TEMP_DIR}/debup-tx-fetch.XXXXXX")"
+    release_json="$(fetch_github_api "$api_url" 30 2>"$err_file")" || fetch_status=$?
+    if [[ "$fetch_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]]; then
+        rm -f -- "$err_file"
+        TXN_ERROR="No GitHub release found for ${repo_path} (HTTP 404)"
+        TXN_ERROR_CODE="no_releases"
+        return 1
+    fi
+    if [[ "$fetch_status" -ne 0 ]]; then
+        TXN_ERROR="$(head -n 1 "$err_file" 2>/dev/null)"
+        [[ -n "$TXN_ERROR" ]] || TXN_ERROR="GitHub API request failed for $repo_path"
+        TXN_ERROR_CODE="api_failed"
+        rm -f -- "$err_file"
+        return 1
+    fi
+    rm -f -- "$err_file"
+    if ! jq -e 'type == "object" and (.id | type == "number" and . > 0) and (.tag_name | type == "string" and length > 0 and (test("[[:cntrl:]]") | not)) and (.assets | type == "array")' >/dev/null 2>&1 <<< "$release_json"; then
+        TXN_ERROR="GitHub returned invalid release metadata for $repo_path"
+        TXN_ERROR_CODE="invalid_release"
+        return 1
+    fi
+    local release_id="" latest_tag=""
+    release_id="$(jq -r '.id' <<< "$release_json")"
+    latest_tag="$(jq -r '.tag_name' <<< "$release_json")"
+    local deb_assets="" compat_debs="" chosen=""
+    deb_assets="$(jq -r '.assets[]? | select(.name | type == "string") | .name | select(test("\\.deb$"; "i"))' <<< "$release_json")"
+    compat_debs="$(filter_compatible_debs "$deb_assets")"
+    chosen="$(select_compatible_deb_asset "$compat_debs" "$DISTRO_PREF")" || chosen=""
+    if [[ -z "$chosen" ]]; then
+        TXN_ERROR="No architecture-compatible .deb asset in the latest release of $repo_path"
+        TXN_ERROR_CODE="no_compatible_asset"
+        return 1
+    fi
+    if ! validate_release_asset_selection "$release_json" "$release_id" "$chosen"; then
+        TXN_ERROR="release asset selection validation failed for $repo_path"
+        TXN_ERROR_CODE="invalid_release"
+        return 1
+    fi
+    local deb_url=""
+    deb_url="$(jq -r --arg n "$chosen" '[.assets[] | select(.name == $n) | .browser_download_url // empty] | .[0] // empty' <<< "$release_json")"
+    if [[ ! "$deb_url" =~ ^https://github\.com/[^[:space:]]+$ ]]; then
+        TXN_ERROR="selected asset has no valid download URL"
+        TXN_ERROR_CODE="invalid_release"
+        return 1
+    fi
+    debup_tx_event "validating"
+    local staged_tmp="${TEMP_DIR}/${TXN_ID}.deb"
+    if ! download_file_atomic "$deb_url" "$staged_tmp" 300 false; then
+        TXN_ERROR="download of the selected package failed"
+        TXN_ERROR_CODE="download_failed"
+        return 1
+    fi
+    if ! validate_deb_metadata "$staged_tmp" "$ARCH" "$expected_pkg"; then
+        TXN_ERROR="downloaded package failed metadata validation"
+        TXN_ERROR_CODE="validation_failed"
+        rm -f -- "$staged_tmp"
+        return 1
+    fi
+    local deb_pkg="$DEB_VALIDATED_PACKAGE" deb_version="$DEB_VALIDATED_VERSION"
+    local remote_ver=""
+    remote_ver="$(normalize_gh_tag "$latest_tag")"
+    if ! deb_version_matches_release_floor "$deb_version" "$remote_ver"; then
+        TXN_ERROR="downloaded package version $deb_version is older than release $latest_tag"
+        TXN_ERROR_CODE="validation_failed"
+        rm -f -- "$staged_tmp"
+        return 1
+    fi
+    local checksum_name="" checksum_url=""
+    checksum_name="$(jq -r --arg n "$chosen" '[.assets[] | select(.name == ($n + ".sha256") or .name == ($n + ".sha256sum")) | .name] | .[0] // empty' <<< "$release_json")"
+    if [[ -z "$checksum_name" ]]; then
+        checksum_name="$(jq -r '[.assets[] | select(.name | test("^(SHA256SUMS|sha256sums|checksums\\.txt)$"; "i")) | .name] | .[0] // empty' <<< "$release_json")"
+    fi
+    if [[ -n "$checksum_name" ]]; then
+        checksum_url="$(jq -r --arg n "$checksum_name" '[.assets[] | select(.name == $n) | .browser_download_url // empty] | .[0] // empty' <<< "$release_json")"
+        local tmp_hash_file="${TEMP_DIR}/${TXN_ID}.sha256"
+        if [[ -z "$checksum_url" ]] || ! download_file_atomic "$checksum_url" "$tmp_hash_file" 30 false || ! verify_deb_sha256 "$staged_tmp" "$tmp_hash_file" "$chosen"; then
+            TXN_ERROR="published checksum verification failed; refusing to plan this transaction"
+            TXN_ERROR_CODE="checksum_failed"
+            rm -f -- "$staged_tmp" "$tmp_hash_file"
+            return 1
+        fi
+        rm -f -- "$tmp_hash_file"
+    fi
+    local old_version=""
+    old_version="$(debup_json_installed_version "$deb_pkg")"
+    if [[ -n "$old_version" ]] && dpkg --compare-versions "$old_version" ge "$deb_version" 2>/dev/null; then
+        TXN_ERROR="package $deb_pkg $old_version is already installed at or above $deb_version"
+        TXN_ERROR_CODE="already_up_to_date"
+        rm -f -- "$staged_tmp"
+        return 1
+    fi
+    debup_tx_event "simulating"
+    local apt_plan=""
+    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate install "$staged_tmp" 2>&1)"; then
+        TXN_ERROR="APT could not resolve the requested package transaction"
+        TXN_ERROR_CODE="simulation_failed"
+        rm -f -- "$staged_tmp"
+        return 1
+    fi
+    if apt_plan_has_removals "$apt_plan"; then
+        TXN_ERROR="APT would remove or purge installed packages; refusing this transaction"
+        TXN_ERROR_CODE="removals_refused"
+        rm -f -- "$staged_tmp"
+        return 1
+    fi
+    debup_tx_ensure_plan_dir || { TXN_ERROR="unable to create the transaction plan directory"; TXN_ERROR_CODE="internal"; rm -f -- "$staged_tmp"; return 1; }
+    if ! $ELEVATE install -m 0644 "$staged_tmp" "${PLAN_DIR}/${TXN_ID}.deb" >/dev/null 2>&1; then
+        TXN_ERROR="unable to stage the downloaded package for the plan"
+        TXN_ERROR_CODE="internal"
+        rm -f -- "$staged_tmp"
+        return 1
+    fi
+    rm -f -- "$staged_tmp"
+    local deb_sha="" simulate_sha="" fingerprint=""
+    deb_sha="$(sha256sum "${PLAN_DIR}/${TXN_ID}.deb" 2>/dev/null | cut -d' ' -f1)"
+    simulate_sha="$(debup_tx_fingerprint "$apt_plan" "$old_version")"
+    fingerprint="$simulate_sha"
+    local source_from="none"
+    [[ -n "$old_version" ]] && source_from="installed"
+    TXN_PLAN_JSON="$(jq -cn --arg transaction_id "$TXN_ID" --arg package "$deb_pkg" --arg repo "$repo_path" \
+        --arg source_from "$source_from" --arg source_to "github" --arg version_from "$old_version" \
+        --arg version_to "$deb_version" --arg tag "$latest_tag" --arg asset "$chosen" \
+        --arg deb_sha256 "$deb_sha" --arg simulate_sha256 "$simulate_sha" --arg fingerprint "$fingerprint" \
+        --arg expected_package "$expected_pkg" \
+        '{transaction_id: $transaction_id, action: "install", package: $package, repo: $repo,
+          source_from: $source_from, source_to: $source_to,
+          version_from: (if $version_from == "" then null else $version_from end),
+          version_to: $version_to, tag: $tag, asset: $asset, deb_sha256: $deb_sha256,
+          simulate_sha256: $simulate_sha256, fingerprint: $fingerprint,
+          expected_package: (if $expected_package == "" then null else $expected_package end)}')"
+    debup_tx_write_plan "$TXN_PLAN_JSON" || { TXN_ERROR="unable to persist the transaction plan"; TXN_ERROR_CODE="internal"; return 1; }
+    debup_tx_event "plan_ready"
+}
+
+debup_tx_build_apt_install_plan() {
+    local target="$1"
+    TXN_ID="$(debup_tx_new_id)"
+    debup_tx_event "resolving"
+    local old_version=""
+    old_version="$(debup_json_installed_version "$target")"
+    debup_tx_event "simulating"
+    local apt_plan=""
+    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate install "$target" 2>&1)"; then
+        TXN_ERROR="APT could not resolve the requested package transaction"
+        TXN_ERROR_CODE="simulation_failed"
+        return 1
+    fi
+    if apt_plan_has_removals "$apt_plan"; then
+        TXN_ERROR="APT would remove or purge installed packages; refusing this transaction"
+        TXN_ERROR_CODE="removals_refused"
+        return 1
+    fi
+    local version_to=""
+    version_to="$(printf '%s\n' "$apt_plan" | awk -v pkg="$target" '$1 == "Inst" && $2 == pkg { v = $3; sub(/\(/, "", v); sub(/\).*/, "", v); print v; exit }')"
+    if [[ -z "$version_to" ]]; then
+        version_to="$(apt-cache policy "$target" 2>/dev/null | awk '/Candidate:/ { print $2; exit }')"
+    fi
+    if [[ -n "$old_version" && -n "$version_to" ]] && dpkg --compare-versions "$old_version" ge "$version_to" 2>/dev/null; then
+        TXN_ERROR="package $target $old_version is already installed at or above $version_to"
+        TXN_ERROR_CODE="already_up_to_date"
+        return 1
+    fi
+    debup_tx_ensure_plan_dir || { TXN_ERROR="unable to create the transaction plan directory"; TXN_ERROR_CODE="internal"; return 1; }
+    local simulate_sha="" fingerprint=""
+    simulate_sha="$(debup_tx_fingerprint "$apt_plan" "$old_version")"
+    fingerprint="$simulate_sha"
+    local source_from="none"
+    [[ -n "$old_version" ]] && source_from="installed"
+    TXN_PLAN_JSON="$(jq -cn --arg transaction_id "$TXN_ID" --arg package "$target" \
+        --arg source_from "$source_from" --arg version_from "$old_version" --arg version_to "$version_to" \
+        --arg simulate_sha256 "$simulate_sha" --arg fingerprint "$fingerprint" \
+        '{transaction_id: $transaction_id, action: "install", package: $package, repo: null,
+          source_from: $source_from, source_to: "apt",
+          version_from: (if $version_from == "" then null else $version_from end),
+          version_to: (if $version_to == "" then null else $version_to end),
+          tag: null, asset: null, deb_sha256: null,
+          simulate_sha256: $simulate_sha256, fingerprint: $fingerprint, expected_package: null}')"
+    debup_tx_write_plan "$TXN_PLAN_JSON" || { TXN_ERROR="unable to persist the transaction plan"; TXN_ERROR_CODE="internal"; return 1; }
+    debup_tx_event "plan_ready"
+}
+
+debup_tx_apply_install_plan() {
+    local txn_id="$1"
+    TXN_ID="$txn_id"
+    TXN_ERROR=""
+    TXN_ERROR_CODE=""
+    debup_tx_load_plan "$txn_id" || { TXN_ERROR="transaction plan not found"; TXN_ERROR_CODE="plan_not_found"; return 1; }
+    debup_tx_event "verifying"
+    local package_name="" repo="" version_from="" version_to="" deb_sha="" expected_pkg=""
+    package_name="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
+    repo="$(jq -r '.repo // empty' <<< "$TXN_PLAN_JSON")"
+    version_from="$(jq -r '.version_from // empty' <<< "$TXN_PLAN_JSON")"
+    version_to="$(jq -r '.version_to // empty' <<< "$TXN_PLAN_JSON")"
+    deb_sha="$(jq -r '.deb_sha256 // empty' <<< "$TXN_PLAN_JSON")"
+    expected_pkg="$(jq -r '.expected_package // empty' <<< "$TXN_PLAN_JSON")"
+    local current_version=""
+    current_version="$(debup_json_installed_version "$package_name")"
+    if [[ "$current_version" != "$version_from" ]]; then
+        TXN_ERROR="system state changed since the plan was made ($package_name is now ${current_version:-not installed}, plan expected ${version_from:-not installed})"
+        TXN_ERROR_CODE="plan_stale"
+        return 1
+    fi
+    local source_to=""
+    source_to="$(jq -r '.source_to' <<< "$TXN_PLAN_JSON")"
+    local apt_plan=""
+    if [[ "$source_to" == "github" ]]; then
+        local staged="${PLAN_DIR}/${txn_id}.deb"
+        if [[ ! -f "$staged" ]]; then
+            TXN_ERROR="staged package for the plan is missing"
+            TXN_ERROR_CODE="plan_stale"
+            return 1
+        fi
+        local actual_sha=""
+        actual_sha="$(sha256sum "$staged" 2>/dev/null | cut -d' ' -f1)"
+        if [[ "$actual_sha" != "$deb_sha" ]]; then
+            TXN_ERROR="staged package checksum does not match the plan"
+            TXN_ERROR_CODE="plan_stale"
+            return 1
+        fi
+        if ! validate_deb_metadata "$staged" "$ARCH" "$expected_pkg"; then
+            TXN_ERROR="staged package failed metadata validation"
+            TXN_ERROR_CODE="validation_failed"
+            return 1
+        fi
+        if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate install "$staged" 2>&1)"; then
+            TXN_ERROR="APT could not re-simulate the planned transaction"
+            TXN_ERROR_CODE="plan_stale"
+            return 1
+        fi
+    else
+        if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate install "$package_name" 2>&1)"; then
+            TXN_ERROR="APT could not re-simulate the planned transaction"
+            TXN_ERROR_CODE="plan_stale"
+            return 1
+        fi
+    fi
+    if apt_plan_has_removals "$apt_plan"; then
+        TXN_ERROR="APT would now remove or purge installed packages; refusing"
+        TXN_ERROR_CODE="removals_refused"
+        return 1
+    fi
+    local resimulate_sha=""
+    resimulate_sha="$(debup_tx_fingerprint "$apt_plan" "$current_version")"
+    local planned_sha=""
+    planned_sha="$(jq -r '.simulate_sha256' <<< "$TXN_PLAN_JSON")"
+    if [[ "$resimulate_sha" != "$planned_sha" ]]; then
+        TXN_ERROR="the APT plan changed since this transaction was planned"
+        TXN_ERROR_CODE="plan_stale"
+        return 1
+    fi
+    debup_tx_event "installing"
+    local install_rc=0
+    if [[ "$source_to" == "github" ]]; then
+        $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get --no-remove install -y "${PLAN_DIR}/${txn_id}.deb" >&2 || install_rc=$?
+    else
+        $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get --no-remove install -y "$package_name" >&2 || install_rc=$?
+    fi
+    if [[ "$install_rc" -ne 0 ]]; then
+        TXN_ERROR="APT installation failed"
+        TXN_ERROR_CODE="apt_install_failed"
+        debup_history_log "install" "$package_name" "$repo" "$source_to" "$version_from" "" "false" "apt_install_failed"
+        return 1
+    fi
+    debup_tx_event "recording"
+    if [[ "$source_to" == "github" && -n "$repo" ]]; then
+        if ! awk -F'|' -v package="$package_name" '$1 == package { found = 1 } END { exit !found }' "$SOURCES_FILE" 2>/dev/null; then
+            local tmp_sources=""
+            tmp_sources="$(mktemp "${TEMP_DIR}/debup-tx-sources.XXXXXX")"
+            if cat "$SOURCES_FILE" > "$tmp_sources" 2>/dev/null && printf '%s|%s\n' "$package_name" "$repo" >> "$tmp_sources" && atomic_replace_sources "$tmp_sources"; then
+                rm -f -- "$tmp_sources"
+            else
+                rm -f -- "$tmp_sources"
+                TXN_ERROR="package installed, but its update tracking entry could not be saved"
+                TXN_ERROR_CODE="tracking_failed"
+                debup_history_log "install" "$package_name" "$repo" "$source_to" "$version_from" "$version_to" "false" "tracking_failed"
+                return 1
+            fi
+        fi
+    fi
+    local final_version=""
+    final_version="$(debup_json_installed_version "$package_name")"
+    local history_action="install"
+    [[ -n "$version_from" ]] && history_action="update"
+    debup_history_log "$history_action" "$package_name" "$repo" "$source_to" "$version_from" "${final_version:-$version_to}" "true" ""
+    debup_tx_delete_plan "$txn_id"
+    debup_tx_event "done"
+}
+
+debup_tx_install_json() {
+    local apply_id="" target=""
+    local prev=""
+    local arg
+    for arg in "$@"; do
+        if [[ "$prev" == "--apply" ]]; then
+            apply_id="$arg"
+            prev=""
+            continue
+        fi
+        case "$arg" in
+            --apply) prev="--apply" ;;
+            -y|--yes) ;;
+            -*)
+                debup_tx_error_envelope "install" "plan" "unknown option: $arg" "usage"
+                return 2
+                ;;
+            *)
+                if [[ -n "$target" ]]; then
+                    debup_tx_error_envelope "install" "plan" "only one target may be specified" "usage"
+                    return 2
+                fi
+                target="$arg"
+                ;;
+        esac
+    done
+    if [[ "$prev" == "--apply" ]]; then
+        debup_tx_error_envelope "install" "apply" "--apply requires a transaction id" "usage"
+        return 2
+    fi
+    if [[ -n "$apply_id" ]]; then
+        [[ -z "$target" ]] || { debup_tx_error_envelope "install" "apply" "--apply takes a transaction id, not a target" "usage"; return 2; }
+        TXN_ID="$apply_id"
+        debup_tx_apply_install_plan "$apply_id" || {
+            debup_tx_error_envelope "install" "apply" "${TXN_ERROR:-transaction apply failed}" "${TXN_ERROR_CODE:-internal}"
+            return 1
+        }
+        local plan_package="" plan_from="" plan_to=""
+        plan_package="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
+        plan_from="$(jq -r '.version_from // empty' <<< "$TXN_PLAN_JSON")"
+        plan_to="$(jq -r '.version_to // empty' <<< "$TXN_PLAN_JSON")"
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" \
+            --arg package "$plan_package" --arg from "$plan_from" --arg to "$plan_to" \
+            '{schema: $schema, command: "install", action: "apply", applied: true, transaction_id: $transaction_id,
+              package: $package, version_from: (if $from == "" then null else $from end),
+              version_to: (if $to == "" then null else $to end), errors: [], complete: true}'
+        return 0
+    fi
+    if [[ -z "$target" ]]; then
+        debup_tx_error_envelope "install" "plan" "no target specified" "usage"
+        return 2
+    fi
+    DEBUP_JSON_ERRORS_FILE="$(mktemp "${TEMP_DIR}/debup-tx-errors.XXXXXX")" || return 1
+    : > "$DEBUP_JSON_ERRORS_FILE"
+    if [[ "$target" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+(@.+)?$ || "$target" =~ github\.com ]]; then
+        debup_tx_build_github_install_plan "$target" ""
+    else
+        debup_tx_build_apt_install_plan "$target"
+    fi
+    local build_rc=$?
+    if [[ "$build_rc" -ne 0 ]]; then
+        rm -f -- "$DEBUP_JSON_ERRORS_FILE"
+        debup_tx_error_envelope "install" "plan" "${TXN_ERROR:-plan failed}" "${TXN_ERROR_CODE:-internal}"
+        return 1
+    fi
+    debup_tx_plan_envelope "install" "true"
+    rm -f -- "$DEBUP_JSON_ERRORS_FILE"
+}
+
+debup_tx_build_remove_plan() {
+    local target="$1"
+    TXN_ID="$(debup_tx_new_id)"
+    debup_tx_event "resolving"
+    debup_json_load_protected
+    local old_version=""
+    old_version="$(debup_json_installed_version "$target")"
+    if [[ -z "$old_version" ]]; then
+        TXN_ERROR="package $target is not installed"
+        TXN_ERROR_CODE="not_installed"
+        return 1
+    fi
+    local prot=false
+    [[ -v DEBUP_PROTECTED["$target"] ]] && prot=true
+    if [[ "$prot" == "true" ]]; then
+        TXN_ERROR="package $target is essential or protected and cannot be removed"
+        TXN_ERROR_CODE="protected_package"
+        return 1
+    fi
+    debup_tx_event "simulating"
+    local apt_plan=""
+    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate purge -y --auto-remove "$target" 2>&1)"; then
+        TXN_ERROR="APT could not resolve the requested removal"
+        TXN_ERROR_CODE="simulation_failed"
+        return 1
+    fi
+    local removals_json="[]"
+    removals_json="$(printf '%s\n' "$apt_plan" | awk '$1 == "Remv" || $1 == "Purg" { n = $2; sub(/:.*/, "", n); print n }' | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+    local protected_hits=""
+    protected_hits="$(printf '%s\n' "$apt_plan" | awk '$1 == "Remv" || $1 == "Purg" { n = $2; sub(/:.*/, "", n); print n }' | while IFS= read -r victim; do
+        [[ -v DEBUP_PROTECTED["$victim"] ]] && printf '%s\n' "$victim"
+    done)"
+    if [[ -n "$protected_hits" ]]; then
+        TXN_ERROR="removing $target would also remove protected package(s): $(printf '%s' "$protected_hits" | paste -sd ', ' -)"
+        TXN_ERROR_CODE="protected_package"
+        return 1
+    fi
+    debup_tx_ensure_plan_dir || { TXN_ERROR="unable to create the transaction plan directory"; TXN_ERROR_CODE="internal"; return 1; }
+    local simulate_sha="" fingerprint=""
+    simulate_sha="$(debup_tx_fingerprint "$apt_plan" "$old_version")"
+    fingerprint="$simulate_sha"
+    local repo=""
+    if [[ -f "$SOURCES_FILE" ]]; then
+        repo="$(awk -F'|' -v package="$target" '$1 == package { print $2; exit }' "$SOURCES_FILE")"
+    fi
+    TXN_PLAN_JSON="$(jq -cn --arg transaction_id "$TXN_ID" --arg package "$target" --arg repo "$repo" \
+        --arg version_from "$old_version" --arg simulate_sha256 "$simulate_sha" --arg fingerprint "$fingerprint" \
+        --argjson removals "$removals_json" \
+        '{transaction_id: $transaction_id, action: "remove", package: $package,
+          repo: (if $repo == "" then null else $repo end),
+          source_from: "installed", source_to: "none",
+          version_from: $version_from, version_to: null, tag: null, asset: null,
+          deb_sha256: null, simulate_sha256: $simulate_sha256, fingerprint: $fingerprint,
+          expected_package: null, removals: $removals}')"
+    debup_tx_write_plan "$TXN_PLAN_JSON" || { TXN_ERROR="unable to persist the transaction plan"; TXN_ERROR_CODE="internal"; return 1; }
+    debup_tx_event "plan_ready"
+}
+
+debup_tx_apply_remove_plan() {
+    local txn_id="$1"
+    TXN_ID="$txn_id"
+    debup_tx_load_plan "$txn_id" || { TXN_ERROR="transaction plan not found"; TXN_ERROR_CODE="plan_not_found"; return 1; }
+    debup_tx_event "verifying"
+    local package_name="" repo="" version_from=""
+    package_name="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
+    repo="$(jq -r '.repo // empty' <<< "$TXN_PLAN_JSON")"
+    version_from="$(jq -r '.version_from // empty' <<< "$TXN_PLAN_JSON")"
+    local current_version=""
+    current_version="$(debup_json_installed_version "$package_name")"
+    if [[ "$current_version" != "$version_from" ]]; then
+        TXN_ERROR="system state changed since the plan was made ($package_name is now ${current_version:-not installed}, plan expected $version_from)"
+        TXN_ERROR_CODE="plan_stale"
+        return 1
+    fi
+    local apt_plan=""
+    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate purge -y --auto-remove "$package_name" 2>&1)"; then
+        TXN_ERROR="APT could not re-simulate the planned removal"
+        TXN_ERROR_CODE="plan_stale"
+        return 1
+    fi
+    local resimulate_sha=""
+    resimulate_sha="$(debup_tx_fingerprint "$apt_plan" "$current_version")"
+    if [[ "$resimulate_sha" != "$(jq -r '.simulate_sha256' <<< "$TXN_PLAN_JSON")" ]]; then
+        TXN_ERROR="the APT plan changed since this transaction was planned"
+        TXN_ERROR_CODE="plan_stale"
+        return 1
+    fi
+    debup_tx_event "applying"
+    if ! $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get purge -y "$package_name" >&2; then
+        TXN_ERROR="APT removal failed"
+        TXN_ERROR_CODE="apt_remove_failed"
+        debup_history_log "remove" "$package_name" "$repo" "" "$version_from" "" "false" "apt_purge_failed"
+        return 1
+    fi
+    debup_tx_event "recording"
+    if [[ -f "$SOURCES_FILE" ]] && awk -F'|' -v package="$package_name" '$1 == package { found = 1 } END { exit !found }' "$SOURCES_FILE"; then
+        local tmp_sources=""
+        tmp_sources="$(mktemp "${TEMP_DIR}/debup-tx-sources.XXXXXX")"
+        if awk -F'|' -v package="$package_name" '$1 != package' "$SOURCES_FILE" > "$tmp_sources" && atomic_replace_sources "$tmp_sources"; then
+            rm -f -- "$tmp_sources"
+        else
+            rm -f -- "$tmp_sources"
+            TXN_ERROR="package removed, but its tracking entry could not be removed"
+            TXN_ERROR_CODE="tracking_failed"
+            debup_history_log "remove" "$package_name" "$repo" "" "$version_from" "" "false" "tracking_failed"
+            return 1
+        fi
+    fi
+    $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y >/dev/null 2>&1 || true
+    debup_history_log "remove" "$package_name" "$repo" "" "$version_from" "" "true" ""
+    debup_tx_delete_plan "$txn_id"
+    debup_tx_event "done"
+}
+
+debup_tx_remove_json() {
+    local apply_id="" target="" prev="" arg
+    for arg in "$@"; do
+        if [[ "$prev" == "--apply" ]]; then
+            apply_id="$arg"
+            prev=""
+            continue
+        fi
+        case "$arg" in
+            --apply) prev="--apply" ;;
+            -y|--yes) ;;
+            -*)
+                debup_tx_error_envelope "remove" "plan" "unknown option: $arg" "usage"
+                return 2
+                ;;
+            *)
+                if [[ -n "$target" ]]; then
+                    debup_tx_error_envelope "remove" "plan" "only one package may be specified" "usage"
+                    return 2
+                fi
+                target="$arg"
+                ;;
+        esac
+    done
+    if [[ "$prev" == "--apply" ]]; then
+        debup_tx_error_envelope "remove" "apply" "--apply requires a transaction id" "usage"
+        return 2
+    fi
+    if [[ -n "$apply_id" ]]; then
+        [[ -z "$target" ]] || { debup_tx_error_envelope "remove" "apply" "--apply takes a transaction id, not a package" "usage"; return 2; }
+        TXN_ID="$apply_id"
+        debup_tx_apply_remove_plan "$apply_id" || {
+            debup_tx_error_envelope "remove" "apply" "${TXN_ERROR:-transaction apply failed}" "${TXN_ERROR_CODE:-internal}"
+            return 1
+        }
+        local plan_package=""
+        plan_package="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" --arg package "$plan_package" \
+            '{schema: $schema, command: "remove", action: "apply", applied: true, transaction_id: $transaction_id, package: $package, errors: [], complete: true}'
+        return 0
+    fi
+    if [[ -z "$target" ]]; then
+        debup_tx_error_envelope "remove" "plan" "no package specified" "usage"
+        return 2
+    fi
+    DEBUP_JSON_ERRORS_FILE="$(mktemp "${TEMP_DIR}/debup-tx-errors.XXXXXX")" || return 1
+    : > "$DEBUP_JSON_ERRORS_FILE"
+    debup_tx_build_remove_plan "$target"
+    local build_rc=$?
+    if [[ "$build_rc" -ne 0 ]]; then
+        rm -f -- "$DEBUP_JSON_ERRORS_FILE"
+        debup_tx_error_envelope "remove" "plan" "${TXN_ERROR:-plan failed}" "${TXN_ERROR_CODE:-internal}"
+        return 1
+    fi
+    debup_tx_plan_envelope "remove" "true"
+    rm -f -- "$DEBUP_JSON_ERRORS_FILE"
+}
+
+debup_tx_build_upgrade_plan() {
+    TXN_ID="$(debup_tx_new_id)"
+    debup_tx_event "resolving"
+    local apt_plan=""
+    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate dist-upgrade 2>&1)"; then
+        TXN_ERROR="APT could not simulate the system upgrade"
+        TXN_ERROR_CODE="simulation_failed"
+        return 1
+    fi
+    if apt_plan_has_removals "$apt_plan"; then
+        TXN_ERROR="APT system upgrade would remove or purge installed packages; refusing"
+        TXN_ERROR_CODE="removals_refused"
+        return 1
+    fi
+    local apt_simulate_sha=""
+    apt_simulate_sha="$(debup_tx_fingerprint "$apt_plan" "upgrade")"
+    local saved_txn_id="$TXN_ID"
+    local -a subplan_ids=()
+    local sub_errors=""
+    if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
+        local pkg="" repo=""
+        while IFS='|' read -r pkg repo || [[ -n "$pkg" ]]; do
+            [[ "$pkg" =~ ^# ]] && continue
+            [[ -n "$pkg" && -n "$repo" ]] || continue
+            local inst_version=""
+            inst_version="$(debup_json_installed_version "$pkg")"
+            [[ -n "$inst_version" ]] || continue
+            local err_file="" release_json="" fetch_status=0
+            err_file="$(mktemp "${TEMP_DIR}/debup-tx-fetch.XXXXXX")"
+            release_json="$(fetch_github_api "repos/${repo}/releases/latest" 15 2>"$err_file")" || fetch_status=$?
+            if [[ "$fetch_status" -ne 0 ]]; then
+                rm -f -- "$err_file"
+                continue
+            fi
+            rm -f -- "$err_file"
+            local latest_tag="" latest_version=""
+            latest_tag="$(jq -r '.tag_name // empty' <<< "$release_json")"
+            latest_version="$(normalize_gh_tag "$latest_tag")"
+            if [[ -z "$latest_version" ]] || dpkg --compare-versions "$latest_version" le "$inst_version" 2>/dev/null; then
+                continue
+            fi
+            if debup_tx_build_github_install_plan "$repo" "$pkg"; then
+                subplan_ids+=("$TXN_ID")
+            else
+                sub_errors="${sub_errors}${pkg}: ${TXN_ERROR:-build failed}; "
+            fi
+            TXN_ID="$saved_txn_id"
+        done < "$SOURCES_FILE"
+    fi
+    TXN_ID="$saved_txn_id"
+    debup_tx_ensure_plan_dir || { TXN_ERROR="unable to create the transaction plan directory"; TXN_ERROR_CODE="internal"; return 1; }
+    local complete=true
+    [[ -z "$sub_errors" ]] || complete=false
+    local fingerprint=""
+    fingerprint="$(debup_tx_fingerprint "$apt_simulate_sha" "$(printf '%s\n' "${subplan_ids[@]}")")"
+    TXN_PLAN_JSON="$(jq -cn --arg transaction_id "$TXN_ID" --arg simulate_sha256 "$apt_simulate_sha" \
+        --arg fingerprint "$fingerprint" --argjson subplans "$(printf '%s\n' "${subplan_ids[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')" \
+        --argjson complete "$(json_bool "$complete")" --arg sub_errors "$sub_errors" \
+        '{transaction_id: $transaction_id, action: "upgrade", package: null, repo: null,
+          source_from: "installed", source_to: "apt+github",
+          version_from: null, version_to: null, tag: null, asset: null, deb_sha256: null,
+          simulate_sha256: $simulate_sha256, fingerprint: $fingerprint,
+          expected_package: null, subplans: $subplans, subplan_errors: $sub_errors, complete: $complete}')"
+    debup_tx_write_plan "$TXN_PLAN_JSON" || { TXN_ERROR="unable to persist the transaction plan"; TXN_ERROR_CODE="internal"; return 1; }
+    debup_tx_event "plan_ready"
+    [[ "$complete" == "true" ]]
+}
+
+debup_tx_apply_upgrade_plan() {
+    local txn_id="$1"
+    TXN_ID="$txn_id"
+    debup_tx_load_plan "$txn_id" || { TXN_ERROR="transaction plan not found"; TXN_ERROR_CODE="plan_not_found"; return 1; }
+    if [[ "$(jq -r '.complete // false' <<< "$TXN_PLAN_JSON")" != "true" ]]; then
+        TXN_ERROR="the upgrade plan is incomplete: $(jq -r '.subplan_errors // empty' <<< "$TXN_PLAN_JSON")"
+        TXN_ERROR_CODE="plan_incomplete"
+        return 1
+    fi
+    debup_tx_event "verifying"
+    local apt_plan=""
+    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate dist-upgrade 2>&1)"; then
+        TXN_ERROR="APT could not re-simulate the system upgrade"
+        TXN_ERROR_CODE="plan_stale"
+        return 1
+    fi
+    if apt_plan_has_removals "$apt_plan"; then
+        TXN_ERROR="APT system upgrade would now remove or purge installed packages; refusing"
+        TXN_ERROR_CODE="removals_refused"
+        return 1
+    fi
+    local resimulate_sha=""
+    resimulate_sha="$(debup_tx_fingerprint "$apt_plan" "upgrade")"
+    if [[ "$resimulate_sha" != "$(jq -r '.simulate_sha256' <<< "$TXN_PLAN_JSON")" ]]; then
+        TXN_ERROR="the APT upgrade plan changed since this transaction was planned"
+        TXN_ERROR_CODE="plan_stale"
+        return 1
+    fi
+    debup_tx_event "installing"
+    if ! $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get --no-remove dist-upgrade -y >&2; then
+        TXN_ERROR="APT system upgrade failed"
+        TXN_ERROR_CODE="apt_install_failed"
+        debup_history_log "upgrade" "system" "" "apt" "" "" "false" "apt_upgrade_failed"
+        return 1
+    fi
+    debup_history_log "upgrade" "system" "" "apt" "" "" "true" ""
+    local -a subplan_ids=()
+    mapfile -t subplan_ids < <(jq -r '.subplans[]' <<< "$TXN_PLAN_JSON")
+    local sub_id=""
+    for sub_id in "${subplan_ids[@]}"; do
+        debup_tx_apply_install_plan "$sub_id" || return 1
+    done
+    debup_tx_delete_plan "$txn_id"
+    TXN_ID="$txn_id"
+    debup_tx_event "done"
+}
+
+debup_tx_upgrade_json() {
+    local apply_id="" prev="" arg
+    for arg in "$@"; do
+        if [[ "$prev" == "--apply" ]]; then
+            apply_id="$arg"
+            prev=""
+            continue
+        fi
+        case "$arg" in
+            --apply) prev="--apply" ;;
+            -y|--yes) ;;
+            *)
+                debup_tx_error_envelope "upgrade" "plan" "upgrade takes no target" "usage"
+                return 2
+                ;;
+        esac
+    done
+    if [[ "$prev" == "--apply" ]]; then
+        debup_tx_error_envelope "upgrade" "apply" "--apply requires a transaction id" "usage"
+        return 2
+    fi
+    if [[ -n "$apply_id" ]]; then
+        TXN_ID="$apply_id"
+        debup_tx_apply_upgrade_plan "$apply_id" || {
+            debup_tx_error_envelope "upgrade" "apply" "${TXN_ERROR:-transaction apply failed}" "${TXN_ERROR_CODE:-internal}"
+            return 1
+        }
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" \
+            '{schema: $schema, command: "upgrade", action: "apply", applied: true, transaction_id: $transaction_id, errors: [], complete: true}'
+        return 0
+    fi
+    DEBUP_JSON_ERRORS_FILE="$(mktemp "${TEMP_DIR}/debup-tx-errors.XXXXXX")" || return 1
+    : > "$DEBUP_JSON_ERRORS_FILE"
+    debup_tx_build_upgrade_plan
+    local build_rc=$?
+    if [[ "$build_rc" -ne 0 && -n "$TXN_ERROR" ]]; then
+        rm -f -- "$DEBUP_JSON_ERRORS_FILE"
+        debup_tx_error_envelope "upgrade" "plan" "$TXN_ERROR" "${TXN_ERROR_CODE:-internal}"
+        return 1
+    fi
+    local plan_complete="true"
+    [[ "$(jq -r '.complete // false' <<< "$TXN_PLAN_JSON")" == "true" ]] || plan_complete="false"
+    debup_tx_plan_envelope "upgrade" "$plan_complete"
+    rm -f -- "$DEBUP_JSON_ERRORS_FILE"
+    [[ "$plan_complete" == "true" ]]
+}
+
+debup_tx_update_single_json() {
+    local pkg="$1"
+    if [[ -z "$pkg" || ! -f "$SOURCES_FILE" ]]; then
+        debup_tx_error_envelope "update" "plan" "package $pkg is not tracked by Debup" "not_tracked"
+        return 1
+    fi
+    local repo=""
+    repo="$(awk -F'|' -v package="$pkg" '$1 == package { print $2; exit }' "$SOURCES_FILE")"
+    if [[ -z "$repo" ]]; then
+        debup_tx_error_envelope "update" "plan" "package $pkg is not tracked by Debup" "not_tracked"
+        return 1
+    fi
+    DEBUP_JSON_ERRORS_FILE="$(mktemp "${TEMP_DIR}/debup-tx-errors.XXXXXX")" || return 1
+    : > "$DEBUP_JSON_ERRORS_FILE"
+    debup_tx_build_github_install_plan "$repo" "$pkg"
+    local build_rc=$?
+    if [[ "$build_rc" -ne 0 ]]; then
+        rm -f -- "$DEBUP_JSON_ERRORS_FILE"
+        debup_tx_error_envelope "update" "plan" "${TXN_ERROR:-plan failed}" "${TXN_ERROR_CODE:-internal}"
+        return 1
+    fi
+    debup_tx_plan_envelope "update" "true"
+    rm -f -- "$DEBUP_JSON_ERRORS_FILE"
+}
+
+debup_inspect_json() {
+    local target="$1"
+    if [[ -z "$target" ]]; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
+            '{schema: $schema, command: "inspect", data: null, errors: [{source: "usage", message: "repository argument is empty"}], complete: false}'
+        return 2
+    fi
+    local repo_path=""
+    repo_path="$(printf '%s' "$target" | sed -E 's#^https?://github.com/##; s#/$##; s#\.git$##')"
+    local err_file="" release_json="" fetch_status=0
+    err_file="$(mktemp "${TEMP_DIR}/debup-inspect-fetch.XXXXXX")"
+    release_json="$(fetch_github_api "repos/${repo_path}/releases/latest" 10 2>"$err_file")" || fetch_status=$?
+    if [[ "$fetch_status" -ne 0 ]]; then
+        local msg=""
+        if [[ "$fetch_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]]; then
+            msg="No GitHub release found for ${repo_path} (HTTP 404)"
+        else
+            msg="$(head -n 1 "$err_file" 2>/dev/null)"
+            [[ -n "$msg" ]] || msg="GitHub release metadata could not be retrieved"
+        fi
+        rm -f -- "$err_file"
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg repo "$repo_path" --arg message "$msg" \
+            '{schema: $schema, command: "inspect", repo: $repo, data: null, errors: [{source: "github", message: $message}], complete: false}'
+        return 1
+    fi
+    rm -f -- "$err_file"
+    local deb_assets="" compat_debs="" chosen=""
+    deb_assets="$(jq -r '.assets[]? | select(.name | type == "string") | .name | select(test("\\.deb$"; "i"))' <<< "$release_json")"
+    compat_debs="$(filter_compatible_debs "$deb_assets")"
+    if [[ -n "$compat_debs" ]]; then
+        chosen="$(printf '%s\n' "$compat_debs" | grep -i "$DISTRO_PREF" | head -n 1)"
+        [[ -n "$chosen" ]] || chosen="$(printf '%s\n' "$compat_debs" | head -n 1)"
+    fi
+    if [[ -z "$chosen" ]]; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg repo "$repo_path" --arg arch "$ARCH" \
+            '{schema: $schema, command: "inspect", repo: $repo, data: null,
+              errors: [{source: "debup", message: "no architecture-compatible .deb asset in the latest release", code: "no_compatible_asset"}], complete: false}'
+        return 1
+    fi
+    local release_id="" deb_url=""
+    release_id="$(jq -r '.id' <<< "$release_json")"
+    if ! validate_release_asset_selection "$release_json" "$release_id" "$chosen"; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg repo "$repo_path" \
+            '{schema: $schema, command: "inspect", repo: $repo, data: null,
+              errors: [{source: "debup", message: "release asset selection validation failed", code: "invalid_release"}], complete: false}'
+        return 1
+    fi
+    deb_url="$(jq -r --arg n "$chosen" '[.assets[] | select(.name == $n) | .browser_download_url // empty] | .[0] // empty' <<< "$release_json")"
+    local tmp_deb="${TEMP_DIR}/inspect.deb"
+    if ! download_file_atomic "$deb_url" "$tmp_deb" 300 false; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg repo "$repo_path" \
+            '{schema: $schema, command: "inspect", repo: $repo, data: null,
+              errors: [{source: "debup", message: "download of the selected package failed", code: "download_failed"}], complete: false}'
+        return 1
+    fi
+    if ! validate_deb_metadata "$tmp_deb" "$ARCH"; then
+        rm -f -- "$tmp_deb"
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg repo "$repo_path" \
+            '{schema: $schema, command: "inspect", repo: $repo, data: null,
+              errors: [{source: "debup", message: "downloaded package failed metadata validation", code: "validation_failed"}], complete: false}'
+        return 1
+    fi
+    local inspect_dir="${TEMP_DIR}/inspect-control"
+    mkdir -p "$inspect_dir"
+    dpkg-deb -e "$tmp_deb" "$inspect_dir" 2>/dev/null
+    local scripts_json="{}"
+    local script_name=""
+    for script_name in preinst postinst prerm postrm; do
+        if [[ -f "${inspect_dir}/${script_name}" ]]; then
+            local content="" truncated=false
+            local sc_size=0
+            sc_size="$(wc -c < "${inspect_dir}/${script_name}" | tr -d ' ')"
+            if [[ "$sc_size" =~ ^[0-9]+$ ]] && [[ "$sc_size" -gt 65536 ]]; then
+                content="$(head -c 65536 "${inspect_dir}/${script_name}")"
+                truncated=true
+            else
+                content="$(cat "${inspect_dir}/${script_name}")"
+            fi
+            scripts_json="$(jq -c --arg name "$script_name" --arg content "$content" --argjson truncated "$truncated" '. + {($name): {content: $content, truncated: $truncated}}' <<< "$scripts_json")"
+        fi
+    done
+    local files_json="[]"
+    files_json="$(dpkg-deb -c "$tmp_deb" 2>/dev/null | awk '{ sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +/, ""); print }' | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+    local description="" maintainer="" deb_size="" deb_sha=""
+    description="$(dpkg-deb -f "$tmp_deb" Description 2>/dev/null | head -n 1)"
+    maintainer="$(dpkg-deb -f "$tmp_deb" Maintainer 2>/dev/null)"
+    deb_size="$(wc -c < "$tmp_deb" | tr -d ' ')"
+    deb_sha="$(sha256sum "$tmp_deb" 2>/dev/null | cut -d' ' -f1)"
+    rm -f -- "$tmp_deb"
+    rm -rf -- "$inspect_dir"
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg repo "$repo_path" \
+        --arg package "$DEB_VALIDATED_PACKAGE" --arg version "$DEB_VALIDATED_VERSION" \
+        --arg arch "$DEB_VALIDATED_ARCHITECTURE" --arg description "$description" --arg maintainer "$maintainer" \
+        --arg tag "$(jq -r '.tag_name // empty' <<< "$release_json")" \
+        --argjson scripts "$scripts_json" --argjson files "$files_json" \
+        --arg size "$deb_size" --arg sha "$deb_sha" \
+        '{schema: $schema, command: "inspect", repo: $repo,
+          data: {repo: $repo, package: $package, version: $version, architecture: $arch,
+                 description: $description, maintainer: $maintainer, tag: $tag,
+                 size_bytes: ($size | tonumber), sha256: $sha,
+                 maintainer_scripts: $scripts, files: $files},
+          errors: [], complete: true}'
+}
+
 debup_history_log() {
     local action="$1" package_name="$2" repo="$3" source="$4" old_version="$5" new_version="$6" success="$7" error="$8"
     if [[ -z "$source" ]]; then
@@ -2685,7 +3591,15 @@ if [ "$JSON_MODE" = "true" ]; then
             debup_list_json
             exit $?
             ;;
-        update|-v|"")
+        update|-v)
+            if [[ -n "${2:-}" ]]; then
+                debup_tx_update_single_json "$2"
+                exit $?
+            fi
+            debup_updates_json
+            exit $?
+            ;;
+        "")
             debup_updates_json
             exit $?
             ;;
@@ -2705,6 +3619,25 @@ if [ "$JSON_MODE" = "true" ]; then
         undo)
             shift
             debup_undo_json "$@"
+            exit $?
+            ;;
+        install|add|-a|-i)
+            shift
+            debup_tx_install_json "$@"
+            exit $?
+            ;;
+        remove|-r)
+            shift
+            debup_tx_remove_json "$@"
+            exit $?
+            ;;
+        upgrade|-u|-U)
+            shift
+            debup_tx_upgrade_json "$@"
+            exit $?
+            ;;
+        inspect|audit|-I)
+            debup_inspect_json "${2:-}"
             exit $?
             ;;
         *)
