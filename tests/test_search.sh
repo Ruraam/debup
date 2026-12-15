@@ -85,5 +85,17 @@ if parse_search_selection '   ' 10 >/dev/null 2>&1; then
     exit 1
 fi
 
-printf 'PASS: curated lookup and strict ordered multi-selection parsing
+actual="$(printf '%s\n' \
+    'activity-aware-firefox - wrapper to make Firefox aware of activities' \
+    'bleachbit - delete unnecessary files from the system' \
+    'firefox-esr - Mozilla Firefox web browser - Extended Support Release (ESR)' \
+    'firefox - Transitional package for firefox-esr' \
+    | rank_apt_results firefox | awk 'NR <= 3')"
+expected=$'firefox - Transitional package for firefox-esr\nfirefox-esr - Mozilla Firefox web browser - Extended Support Release (ESR)\nactivity-aware-firefox - wrapper to make Firefox aware of activities'
+[[ "$actual" == "$expected" ]] || {
+    printf 'FAIL: exact and prefix package names must rank before containing names\nExpected:\n%s\nActual:\n%s\n' "$expected" "$actual" >&2
+    exit 1
+}
+
+printf 'PASS: curated lookup, apt ranking and strict ordered multi-selection parsing
 '

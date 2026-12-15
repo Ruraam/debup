@@ -42,6 +42,22 @@ catalog_search_repositories() {
     ' "$catalog_file"
 }
 
+rank_apt_results() {
+    local query="$1"
+    local first_word="${query%% *}"
+    local tab
+    tab="$(printf '\t')"
+
+    awk -v q="${first_word,,}" '
+        {
+            name = $1
+            lname = tolower(name)
+            group = (lname == q) ? 0 : (index(lname, q) == 1) ? 1 : (index(lname, q) > 0) ? 2 : 3
+            print group "\t" lname "\t" $0
+        }
+    ' | sort -t "$tab" -k1,1n -k2,2 | cut -f3-
+}
+
 search_selection_index() {
     local number="$1"
     local maximum="$2"

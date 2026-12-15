@@ -97,15 +97,15 @@ if [ -n "$LOCALE_DIR" ] && [ "$USER_LANG" != "en" ] && [ -f "${LOCALE_DIR}/${USE
     source "${LOCALE_DIR}/${USER_LANG}.sh"
 fi
 
-BOLD='\033[1m'
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-GRAY='\033[0;90m'
-MAGENTA='\033[0;35m'
-NC='\033[0m'
+BOLD==$'\033[1m'
+RED==$'\033[0;31m'
+GREEN==$'\033[0;32m'
+YELLOW==$'\033[1;33m'
+BLUE==$'\033[0;34m'
+CYAN==$'\033[0;36m'
+GRAY==$'\033[0;90m'
+MAGENTA==$'\033[0;35m'
+NC==$'\033[0m'
 
 prompt_read() {
     local _var="$1"
@@ -975,7 +975,11 @@ debup_search() {
         apt_search_failed=true
         apt_results=""
     fi
-    apt_results=$(printf '%s\n' "$apt_results" | awk 'NR <= 5')
+    if declare -F rank_apt_results >/dev/null 2>&1; then
+        apt_results=$(printf '%s\n' "$apt_results" | rank_apt_results "$query" | awk 'NR <= 5')
+    else
+        apt_results=$(printf '%s\n' "$apt_results" | awk 'NR <= 5')
+    fi
 
     if [ -n "$apt_results" ]; then
         while IFS= read -r line; do
@@ -1397,7 +1401,7 @@ debup_stats() {
     printf " ${BOLD}%-30s${NC} : %s\n" "${MSG_STATS_CACHE_SIZE:-API cache size}" "${CYAN}${cache_size:-0B}${NC}"
 
     local rate_headers
-    rate_headers=$(curl -sI --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 \
+    rate_headers=$(curl -s -D - -o /dev/null --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 \
         "${AUTH_HEADER[@]}" "https://api.github.com/rate_limit" 2>/dev/null)
     local gh_rem gh_limit gh_reset now diff_min
     gh_rem=$(echo "$rate_headers" | grep -i '^x-ratelimit-remaining:' | tr -d '\r' | awk '{print $2}')
