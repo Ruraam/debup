@@ -144,6 +144,10 @@ mkdir -p "$TEST_DIR/bin"
 cat > "$TEST_DIR/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -u
+if [[ -n "${CURL_ARGS_LOG:-}" ]]; then
+    printf '%s\n' "$@" >> "$CURL_ARGS_LOG"
+    printf '%s\n' '---' >> "$CURL_ARGS_LOG"
+fi
 output=""
 while (($#)); do
     case "$1" in
@@ -165,6 +169,19 @@ CURL_EXIT=0
 export CURL_BODY CURL_EXIT
 download_file_atomic "https://example.invalid/package.deb" "$TEST_DIR/atomic.deb" 30 false
 [[ "$(cat "$TEST_DIR/atomic.deb")" == 'complete-new-content' ]]
+
+# The connect budget follows the overall budget, capped at 30s: a 300s
+# package download must not fail merely because connecting took over 10s,
+# and a short-budget download keeps a connect budget within its budget.
+CURL_ARGS_LOG="$TEST_DIR/curl-args.log"
+export CURL_ARGS_LOG
+download_file_atomic "https://example.invalid/package.deb" "$TEST_DIR/atomic.deb" 300 false
+download_file_atomic "https://example.invalid/package.deb" "$TEST_DIR/atomic.deb" 5 false
+CURL_ARGS_LOG=""
+[[ "$(grep -A1 '^--connect-timeout$' "$TEST_DIR/curl-args.log" | grep -v '^--' | grep -v '^---' | paste -sd, -)" == '30,5' ]] || {
+    printf 'FAIL: connect timeout does not follow the capped overall budget: %s\n' "$(cat "$TEST_DIR/curl-args.log")" >&2
+    exit 1
+}
 
 CURL_BODY='partial-content'
 CURL_EXIT=22

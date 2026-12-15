@@ -76,8 +76,8 @@ download_file_atomic() {
     local destination="$2"
     local timeout="${3:-300}"
     local show_progress="${4:-false}"
-    local staging_file
-    local -a curl_args=(-fsSL --proto '=https' --proto-redir '=https' --max-redirs 10 --connect-timeout 10 --max-time "$timeout" --retry 2 --retry-delay 1)
+    local staging_file connect_timeout
+    local -a curl_args=()
 
     [[ "$url" =~ ^https://[^[:space:]]+$ && -n "$destination" ]] || {
         printf 'Invalid HTTPS download URL or destination.\n' >&2
@@ -87,6 +87,18 @@ download_file_atomic() {
         printf 'Download timeout must be a positive integer.\n' >&2
         return 1
     }
+
+    # The overall budget ($timeout, up to 300s for a package) must not be
+    # undermined by a short connect budget: on slow or proxied networks the
+    # DNS/TCP/TLS handshake to the release-asset host can legitimately take
+    # longer than 10s even though the transfer itself is fast. Give the
+    # connect phase up to 30s (still bounded, still retried, and never more
+    # than the overall budget).
+    connect_timeout="$timeout"
+    if [ "$connect_timeout" -gt 30 ]; then
+        connect_timeout=30
+    fi
+    curl_args=(-fsSL --proto '=https' --proto-redir '=https' --max-redirs 10 --connect-timeout "$connect_timeout" --max-time "$timeout" --retry 2 --retry-delay 1)
 
     staging_file=$(mktemp "${destination}.part.XXXXXX") || {
         printf 'Unable to create a staging file for the download.\n' >&2
