@@ -210,6 +210,7 @@ hubble.md|github|bholmesdev/hubble.md
 hugo|github|gohugoio/hugo
 hwatch|github|blacknon/hwatch
 hydralauncher|github|hydralauncher/hydra
+hyperfine|github|sharkdp/hyperfine
 hyper|github|vercel/hyper
 icy-draw|github|mkrueger/icy_tools
 icy-term|github|mkrueger/icy_tools
@@ -226,6 +227,7 @@ iptvnator|github|4gray/iptvnator
 irccloud-desktop|github|irccloud/irccloud-desktop
 jabref|github|jabref/jabref
 jan|github|menloresearch/jan
+jc|github|kellyjonbrazil/jc
 jello|github|kellyjonbrazil/jello
 jellyfin-media-player|github|jellyfin/jellyfin-media-player
 jexiftoolgui|github|hvdwolf/jExifToolGUI
@@ -273,6 +275,7 @@ linwood-butterfly|github|LinwoodDev/Butterfly
 litefin|github|MoazSalem/litefin
 litestream|github|benbjohnson/litestream
 lla|github|chaqchase/lla
+localsend|github|localsend/localsend
 localsr|github|HerRei/local-upscale
 logcli|github|grafana/loki
 lookout|github|gavindi/lookout
@@ -507,6 +510,7 @@ task|github|go-task/task
 tbls|github|k1LoW/tbls
 tcping|github|pouriyajamshidi/tcping
 teams-for-linux|github|IsmaelMartinez/teams-for-linux
+teip|github|greymd/teip
 telegram-drive|github|caamer20/Telegram-Drive
 television|github|alexpasmantier/television
 tenv|github|tofuutils/tenv
@@ -535,7 +539,9 @@ tux-manager|github|benapetr/TuxManager
 tuxguitar|github|helge17/tuxguitar
 twintaillauncher|github|TwintailTeam/TwintailLauncher
 ulauncher|github|Ulauncher/Ulauncher
+ulpm|github|Ruraam/ulpm
 uniclipboard|github|UniClipboard/UniClipboard
+uraam|github|Ruraam/Uraam
 uskmaker|github|walterfr/UltraStarKaraokeMaker
 vacuumtube|github|shy1132/VacuumTube
 vector|github|vectordotdev/vector

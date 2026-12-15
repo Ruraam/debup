@@ -33,6 +33,9 @@ RECIPE
 cat > "$destination/01-main/packages/dynamic-app" <<'RECIPE'
 get_github_releases "$UPSTREAM_REPOSITORY"
 RECIPE
+cat > "$destination/01-main/packages/single-quoted-app" <<'RECIPE'
+get_github_releases 'vendor/single-app'
+RECIPE
 MOCK_GIT
 chmod +x "${BIN_DIR}/git"
 
@@ -51,9 +54,11 @@ expected_preserved=$'preserve|github|owner/repository\ngithub-app|github|vendor/
     exit 1
 }
 
-# Successful synchronization must include literal supported entries and preserve explicit mappings.
+# Successful synchronization must include literal supported entries (both
+# quote styles), maintainer extras, and preserve explicit mappings.
+printf '# maintainer extras\n\nextra-app|github|vendor/extra-app\n' > "${REPO_DIR}/curated_extras.txt"
 MOCK_GIT_FAIL=0 "${REPO_DIR}/scripts/sync_catalog.sh" >/dev/null
-expected='github-app|github|vendor/github-app|github-app-deb'
+expected=$'extra-app|github|vendor/extra-app\ngithub-app|github|vendor/github-app|github-app-deb\nsingle-quoted-app|github|vendor/single-app'
 actual="$(cat "$CATALOG")"
 [[ "$actual" == "$expected" ]] || {
     printf 'FAIL: unexpected generated catalog\nExpected:\n%s\nActual:\n%s\n' "$expected" "$actual" >&2
