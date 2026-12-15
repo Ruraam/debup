@@ -15,7 +15,7 @@ fetch_github_api() {
     local endpoint="${1:-}"
     local ttl="${2:-30}"
     local cache_key cache_file cache_root tmp_file cache_enabled=false
-    local tmp_err_file http_code="" curl_status=0 curl_error="" api_message=""
+    local tmp_err_file headers_file="" etag_file="" etag_value="" http_code="" curl_status=0 curl_error="" api_message=""
     local -a curl_args=()
 
     [[ -n "$endpoint" ]] || {
@@ -70,34 +70,65 @@ fetch_github_api() {
     fi
 
     tmp_err_file="${tmp_file}.err"
+    headers_file="${tmp_file}.headers"
     # No curl -f: the HTTP status is captured with -w and judged below, so a
     # plain 404 (repository without releases) stays distinguishable from a
     # genuine API failure. --retry still retries transient errors (timeouts,
     # 408/429/5xx) exactly as before. curl's own diagnostics go to a scratch
     # file so they are reported once, concisely, and never leak into the
-    # JSON captured on stdout by callers.
+    # JSON captured on stdout by callers. When a stale cached response has
+    # a stored ETag, the request is conditional: a 304 answer (which GitHub
+    # does not charge against the rate limit) revalidates the cache
+    # without downloading the body again.
     curl_args=(-sSL --proto '=https' --proto-redir '=https' --max-redirs 10 --connect-timeout 10 --max-time 25 --retry 2 --retry-delay 1)
+    if [[ "$cache_enabled" == true ]]; then
+        etag_file="${cache_file}.etag"
+        if [[ -f "$etag_file" && ! -L "$etag_file" && -s "$etag_file" ]]; then
+            etag_value="$(head -n 1 "$etag_file" | tr -d '\r')"
+            if [[ "$etag_value" =~ ^(W/)?\"[^\"]*\"$ ]]; then
+                curl_args+=(-H "If-None-Match: $etag_value")
+            else
+                etag_value=""
+            fi
+        fi
+    fi
     http_code=$(curl "${curl_args[@]}" "${AUTH_HEADER[@]}" \
         -H "Accept: application/vnd.github+json" \
         -H "User-Agent: debup-tool" \
+        -D "$headers_file" \
         -o "$tmp_file" -w '%{http_code}' "https://api.github.com/${endpoint}" 2>"$tmp_err_file") || curl_status=$?
 
     if [ "$curl_status" -ne 0 ]; then
         curl_error=$(head -n 1 "$tmp_err_file" 2>/dev/null) || curl_error=""
-        rm -f -- "$tmp_err_file" "$tmp_file"
+        rm -f -- "$tmp_err_file" "$tmp_file" "$headers_file"
         printf 'GitHub API request failed (%s); stale cached data will not be used.\n' "${curl_error:-curl error $curl_status}" >&2
         return 1
     fi
     rm -f -- "$tmp_err_file"
 
     if [ "$http_code" = "404" ]; then
-        rm -f -- "$tmp_file"
+        if [[ "$cache_enabled" == true && -n "$etag_file" ]]; then
+            rm -f -- "$etag_file"
+        fi
+        rm -f -- "$tmp_file" "$headers_file"
         return "$DEBUP_GITHUB_NOT_FOUND_RC"
+    fi
+
+    if [ "$http_code" = "304" ]; then
+        rm -f -- "$tmp_file" "$headers_file"
+        if [[ "$cache_enabled" == true && -f "$cache_file" && ! -L "$cache_file" && -s "$cache_file" ]] &&
+           jq -e 'type == "object"' "$cache_file" >/dev/null 2>&1; then
+            touch -- "$cache_file" 2>/dev/null || true
+            cat -- "$cache_file"
+            return $?
+        fi
+        printf 'GitHub API returned 304 without a cached response.\n' >&2
+        return 1
     fi
 
     if [ "$http_code" != "200" ]; then
         api_message=$(jq -r '.message // empty' "$tmp_file" 2>/dev/null) || api_message=""
-        rm -f -- "$tmp_file"
+        rm -f -- "$tmp_file" "$headers_file"
         if [ -n "$api_message" ]; then
             printf 'GitHub API request failed (HTTP %s: %s); stale cached data will not be used.\n' "$http_code" "$api_message" >&2
         else
@@ -107,26 +138,37 @@ fetch_github_api() {
     fi
 
     if ! jq -e 'type == "object"' "$tmp_file" >/dev/null 2>&1; then
-        rm -f -- "$tmp_file"
+        rm -f -- "$tmp_file" "$headers_file"
         printf 'GitHub API returned an invalid JSON object.\n' >&2
         return 1
     fi
 
     if [[ "$cache_enabled" == true ]]; then
         if ! mv -f -- "$tmp_file" "$cache_file"; then
-            rm -f -- "$tmp_file"
+            rm -f -- "$tmp_file" "$headers_file"
             printf 'Unable to atomically update the GitHub API cache.\n' >&2
             return 1
         fi
         chmod 600 -- "$cache_file" || {
+            rm -f -- "$headers_file"
             printf 'Unable to secure the GitHub API cache file permissions.\n' >&2
             return 1
         }
+        local new_etag=""
+        new_etag="$(grep -i '^etag:' "$headers_file" 2>/dev/null | tail -n 1 | cut -d' ' -f2- | tr -d '\r')" || new_etag=""
+        if [[ "$new_etag" =~ ^(W/)?\"[^\"]*\"$ ]]; then
+            local etag_tmp=""
+            etag_tmp="$(mktemp "${cache_root}/.etag.XXXXXX")" && printf '%s\n' "$new_etag" > "$etag_tmp" &&
+                chmod 600 -- "$etag_tmp" && mv -f -- "$etag_tmp" "$etag_file" || true
+        else
+            rm -f -- "$etag_file"
+        fi
+        rm -f -- "$headers_file"
         cat -- "$cache_file"
     else
         cat -- "$tmp_file"
         local output_status=$?
-        rm -f -- "$tmp_file"
+        rm -f -- "$tmp_file" "$headers_file"
         return "$output_status"
     fi
 }
