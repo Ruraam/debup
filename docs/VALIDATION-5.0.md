@@ -62,6 +62,39 @@ repository: the experimental `.deb` is sideloaded with dpkg.
       browsing from the Debup tab with an empty search, history
       section, quota line after checking updates.
 
+## Hardware validation record (Galaxy S24+, Exynos 2400)
+
+Recorded 2026-12-16 by the maintainer on the reference device.
+Experimental builds were validated in sequence (exp3 → exp4 → exp5 →
+exp6); the guest rootfs, tokens and tracked sources were preserved
+throughout, verified by diffing `/etc/debup/sources.list` against the
+pre-5.0 backup after every install.
+
+- exp5: navigation/history/updates/diagnostic/configuration accepted
+  visually. Found and fixed: catalog compatibility compared Debian
+  architectures against the raw Android ABI (`arm64-v8a`) so only the
+  9 `all` entries matched Compatible (live catalog: 319 arm64, 9 all,
+  260 unknown of 591); Installed section inherited catalog browse
+  state; abandoned transaction plans never expired or cancelled.
+- exp6: Installés tabs corrected — Tout 107, APT 100, Debup 7, dpkg
+  total 406 on this device; selecting Debup in Installés no longer
+  loads the catalog; local search inside Installés filters locally.
+  Maintainer verdict: navigation, counters and screens accepted.
+- Real transactions exercised through the JSON plan/apply API on
+  exp5 (identical backend in exp6): protected-package removal
+  refused (`bash`, code `protected_package`); Debup remove of
+  hyperfine-musl (dpkg gone, untracked, history logged), plan
+  cancelled before apply (nothing installed), install applied
+  (2.0.0, tracked again); APT install+remove of cowsay via plans;
+  update plan on an up-to-date package refused with
+  `already_up_to_date`; `doctor` reports 0 pending plans afterwards.
+- Plan lifecycle: `dbp --json plan --cancel <id>` verified applied
+  and idempotent; a deliberately aged plan file is pruned by
+  `doctor` (24 h expiry).
+
+Release decision (2026-12-16): exp6 hardware validation accepted;
+Debup 5.0.0 proceeds to release from this tree.
+
 ## Rollback to 4.2.3 (non-destructive)
 
 1. Download the official 4.2.3 `.deb` from the GitHub release.
