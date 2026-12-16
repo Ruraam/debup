@@ -3347,20 +3347,46 @@ debup_config_json_cmd() {
 
 
 debup_catalog_category() {
-    case "$1" in
-        *browser*|chromium|firefox*|librewolf|waterfox|floorp|midori|epiphany|vivaldi|brave*|tor-browser|zen|zen-browser) printf 'browser\n' ;;
-        *telegram*|*whatsapp*|*signal*|*discord*|element*|*matrix*|*thunderbird*|*mail*|geary|mumble|vesktop|zoom|skype) printf 'chat\n' ;;
-        steam|lutris|heroic*|minecraft*|gamescope|itch*|*game*) printf 'gaming\n' ;;
-        tor*|*vpn*|bitwarden|keepass*|vault*|gpg*|clamav|fail2ban|lynis) printf 'security\n' ;;
-        localsend|syncthing|filezilla|transmission*|qbittorrent|deluge*|amule|insomnia|postman|bruno|*download*|*torrent*) printf 'network\n' ;;
-        *player*|vlc|mpv|mplayer|spotify*|yt-dlp|obs-studio|audacity|blender|gimp|inkscape|krita|kdenlive|pipewire|audacious|jellyfin|plex*) printf 'media\n' ;;
-        libreoffice*|onlyoffice*|obsidian|joplin|notion*|typora|zotero|evince|okular|*office*) printf 'office\n' ;;
-        foot|alacritty|kitty|wezterm|*terminal*|tmux|zellij|screen|byobu) printf 'terminal\n' ;;
-        *system*|timeshift|borg*|rsync|grsync|stacer|bleachbit|bpytop|bottom|btop|htop|fastfetch|neofetch|inxi|snapper) printf 'system\n' ;;
-        git|github*|gitlab*|*code*|codium|vscode|neovim|vim|emacs|*studio*|idea*|pycharm*|intellij*|android-studio|docker|kubectl|terraform|ansible|hyperfine|ripgrep|fd-find|fzf|bat|eza|zoxide|starship|tealdeer|jc) printf 'development\n' ;;
+    local name="$1"
+    case "$name" in
+        steam|lutris|heroic*|minecraft*|gamescope|retroarch|dolphin-emu) printf 'gaming\n'; return ;;
+        bitwarden|keepass*|vault*|clamav|fail2ban|lynis) printf 'security\n'; return ;;
+        localsend|syncthing|filezilla|qbittorrent|transmission*|deluge*|amule|insomnia|postman|bruno) printf 'network\n'; return ;;
+        nautilus|dolphin|thunar|pcmanfm*|nemo|doublecmd|ranger|nnn|yazi|vifm) printf 'filemanager\n'; return ;;
+        gimp|inkscape|krita|blender|darktable|rawtherapee|scribus|fontforge|mypaint|pinta|shotwell|gwenview|nomacs) printf 'graphics\n'; return ;;
+        audacity|audacious|clementine|rhythmbox|strawberry|lollypop|spotify*|pavucontrol|mopidy|ncmpcpp|cmus) printf 'audio\n'; return ;;
+        vlc|mpv|mplayer|obs-studio|kdenlive|celluloid|totem|jellyfin|plex*|openshot|pitivi|yt-dlp) printf 'video\n'; return ;;
+        obsidian|joplin|zotero|typora|notion*|onlyoffice*|libreoffice*) printf 'office\n'; return ;;
+        foot|alacritty|kitty|wezterm|tmux|zellij|byobu|screen) printf 'terminal\n'; return ;;
+        qemu*|virtualbox|vmware*|gnome-boxes|libvirt|virt-manager) printf 'virtualization\n'; return ;;
+        git|docker|kubectl|terraform|ansible|hyperfine|ripgrep|fd-find|fzf|bat|eza|zoxide|starship|tealdeer|jc|neovim|vim|emacs|codium|vscode|idea*|pycharm*|intellij*|android-studio|github*|gitlab*) printf 'development\n'; return ;;
+        bottom|btop|htop|fastfetch|neofetch|inxi|bpytop|stacer|timeshift|borg*|snapper) printf 'system\n'; return ;;
+        rsync|bleachbit|qalculate|copyq|cliphist|diodon|file-roller|engrampa) printf 'utilities\n'; return ;;
+    esac
+    local haystack="${name} ${2:-}"
+    haystack="${haystack,,}"
+    case "$haystack" in
+        *browser*|*chromium*|*firefox*|*librewolf*|*waterfox*|*floorp*|*midori*|*epiphany*|*vivaldi*|*brave*|*tor-browser*|*zen-browser*) printf 'browser\n' ;;
+        *telegram*|*whatsapp*|*signal*|*discord*|*matrix*|*thunderbird*|*chat*|*mail*|*geary*|*mumble*|*vesktop*|*zoom*|*skype*|*messages*|*messaging*) printf 'chat\n' ;;
+        *ollama*|*lm-studio*|*chatgpt*|*openai*|*gpt*|*llm*|*whisper*|*stable-diffusion*|*comfyui*|*huggingface*|*gpt4all*|*invokeai*|*open-webui*|*"artificial intelligence"*) printf 'ai\n' ;;
+        *game*|*emulator*|retroarch|*steam*|*lutris*|*minecraft*) printf 'gaming\n' ;;
+        *vpn*|*bitwarden*|*keepass*|*vault*|*gpg*|*clamav*|*fail2ban*|*lynis*|*password*|*authentication*|*authenticator*|*2fa*) printf 'security\n' ;;
+        *download*|*torrent*|*ftp*|*cloud*|*synchron*|*sync*|*"file transfer"*|*sharing*) printf 'network\n' ;;
+        *file*manager*|*"file browser"*) printf 'filemanager\n' ;;
+        *graphics*|*photo*editor*|*"image editor"*|*3d*|*"model editor"*) printf 'graphics\n' ;;
+        *audio*|*music*) printf 'audio\n' ;;
+        *video*|*player*|*stream*|*screenshot*) printf 'video\n' ;;
+        *media*|minitube) printf 'media\n' ;;
+        *office*|*note*|*pdf*|*document*|*"knowledge base"*|*whiteboard*|*workspace*|*markdown*|*"text editor"*|*kanban*|*todo*) printf 'office\n' ;;
+        *terminal*|*command-line*|*"command line"*) printf 'terminal\n' ;;
+        *qemu*|*virtualbox*|*vmware*|*libvirt*|*virt-manager*|*boxes*) printf 'virtualization\n' ;;
+        *terraform*|*kubernetes*|*k8s*|*graphql*|*docker*|*kubectl*|*ansible*|*sql*|*database*|*"git client"*|*"git gui"*|*"version control"*|*compiler*|*development*|*ide*|*"api client"*) printf 'development\n' ;;
+        *system*|*monitor*|*gpu*|*battery*|*backup*) printf 'system\n' ;;
+        *calculator*|*clipboard*|*archive*|*tracker*|*launcher*|*reminder*) printf 'utilities\n' ;;
         *) printf 'other\n' ;;
     esac
 }
+
 
 debup_catalog_entries_json() {
     local limit="${1:-0}"
@@ -3370,7 +3396,14 @@ debup_catalog_entries_json() {
         return 0
     fi
     local arch_file="${SCRIPT_DIR}/../share/debup/curated_arch.txt"
-    local -A arch_map=()
+    local desc_file="${SCRIPT_DIR}/../share/debup/curated_desc.txt"
+    local -A arch_map=() desc_map=()
+    if [[ -r "$desc_file" ]]; then
+        local desc_name="" desc_text=""
+        while IFS=$'\t' read -r desc_name desc_text; do
+            [[ -n "$desc_name" ]] && desc_map["$desc_name"]="$desc_text"
+        done < "$desc_file"
+    fi
     if [[ -r "$arch_file" ]]; then
         local arch_name="" arch_list=""
         while IFS=$'\t' read -r arch_name arch_list; do
@@ -3394,9 +3427,10 @@ debup_catalog_entries_json() {
         fi
         local archs_csv="${arch_map[$name]:-}"
         archs_csv="${archs_csv// /,}"
-        printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$repo" "$expected" "$archs_csv" "$(debup_catalog_category "$name")" >> "$tsv_file"
+        local desc_text="${desc_map[$name]:-}"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$repo" "$expected" "$archs_csv" "$(debup_catalog_category "$name" "$desc_text")" "$desc_text" >> "$tsv_file"
     done < "$catalog_file"
-    jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], repo: .[1], source: "catalog", expected_package: (if .[2] == "" then null else .[2] end), architectures: (.[3] | split(",") | map(select(length > 0)) | unique), category: .[4]})' "$tsv_file"
+    jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], repo: .[1], source: "catalog", expected_package: (if .[2] == "" then null else .[2] end), architectures: (.[3] | split(",") | map(select(length > 0)) | unique), category: .[4], description: .[5]})' "$tsv_file"
     rm -f -- "$tsv_file"
 }
 
@@ -3452,8 +3486,12 @@ debup_catalog_json_cmd() {
     fi
     local entries_json=""
     entries_json="$(debup_catalog_entries_json "$limit")"
-    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson entries "$entries_json" \
-        '{schema: $schema, command: "catalog", entries: $entries, errors: [], complete: true}'
+    local entries_file=""
+    entries_file="$(mktemp "${TEMP_DIR}/debup-catalog-entries.XXXXXX")"
+    printf '%s' "$entries_json" > "$entries_file"
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --slurpfile entries "$entries_file" \
+        '{schema: $schema, command: "catalog", entries: $entries[0], errors: [], complete: true}'
+    rm -f -- "$entries_file"
 }
 
 debup_clean() {
