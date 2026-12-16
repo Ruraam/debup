@@ -54,6 +54,9 @@ L'écosystème Debian est fiable. GitHub Releases héberge des milliers de proje
 | 🛡️ **Garde-fous APT** | Simule les transactions concernées, refuse les plans de suppression et utilise `--no-remove` lorsque cela s'applique. |
 | 🔄 **Suivi des mises à jour** | Vérifie les applications GitHub suivies avec les mises à jour APT natives. |
 | 🧪 **Dry-run** | Prévisualise les opérations compatibles avant application. |
+| 🧾 **API JSON** | Sortie `--json` schéma 1 et recherche `--jsonl` en flux pour l’automatisation et les interfaces graphiques. |
+| 📚 **Catalogue curaté** | 591 entrées synchronisées avec descriptions, catégories et architectures déclarées. |
+| 🩺 **Diagnostic & historique** | Contrôles `dbp doctor` et journal de chaque transaction. |
 | 📌 **Verrouillage** | Utilise `apt-mark hold/unhold`. |
 | 🌍 **Traductions** | CLI en EN, FR, DE, ES, IT et PT. |
 
@@ -103,6 +106,13 @@ L'installateur interactif propose trois méthodes : le dépôt APT officiel, la 
   <p><em>Choisissez la méthode adaptée à votre système.</em></p>
 </div>
 
+## 🆕 Nouveautés de la 5.0
+
+- **API JSON (schéma 1) :** `dbp --json` pour la recherche (y compris le flux NDJSON), le catalogue, l’inspection, les statistiques, la configuration, le diagnostic, l’historique et les transactions — JSON pur sur stdout, jetons jamais affichés. Voir [docs/JSON-API.md](docs/JSON-API.md).
+- **Plans transactionnels :** installations, suppressions et mises à jour simulent d’abord, prévisualisent leur plan, puis s’appliquent seulement après confirmation explicite et re-vérification ; les plans peuvent être annulés et expirent après 24 heures.
+- **Catalogue curaté :** 591 entrées synchronisées depuis deb-get avec descriptions, catégories et architectures déclarées.
+- **Historique, diagnostic, annulation :** chaque transaction est journalisée, `dbp doctor` diagnostique le système, et `dbp undo` réinstalle une version GitHub précédente vérifiée après une simulation.
+
 ## ⚡ Démarrage rapide
 
 ```bash
@@ -130,6 +140,14 @@ dbp upgrade --dry-run
 
 # Lister les sources GitHub suivies
 dbp list
+
+# JSON lisible par machine (schéma 1)
+dbp --json search terminal
+dbp --json install Ruraam/Uraam        # plan seulement : prévisualise, n’applique jamais
+dbp --json install --apply <transaction_id>
+dbp --json plan --cancel <transaction_id>
+dbp doctor
+dbp history
 ```
 
 Pour installer une release précise : `dbp install proprietaire/depot@tag`.
@@ -148,11 +166,13 @@ Pour installer une release précise : `dbp install proprietaire/depot@tag`.
 | `remove <paquet>` | `-r` | Purger et retirer le suivi |
 | `pin <paquet>` / `unpin <paquet>` | `-p` / `-n` | Bloquer ou débloquer un paquet |
 | `stats` | `-S` | État des paquets, caches et API |
+| `history` | — | Afficher les transactions passées |
+| `doctor` | — | Diagnostiquer dpkg, les sources, le cache et le quota |
 | `token [PAT]` | `-t` | Configurer un token GitHub |
 | `clean` | `-c` | Nettoyer les caches pris en charge |
 | `help` | `-h` | Afficher l'aide |
 
-Les options sont spécifiques aux commandes : `--dry-run` / `-d` prévisualise les opérations compatibles ; `--yes` / `-y` accepte les confirmations prises en charge. Lancez `dbp help` pour obtenir l'aide exacte de votre version.
+Les options sont spécifiques aux commandes : `--dry-run` / `-d` prévisualise les opérations compatibles ; `--yes` / `-y` accepte les confirmations prises en charge. Ajoutez `--json` pour l’API JSON schéma 1 (`--jsonl` avec `search` pour diffuser les résultats en NDJSON). Lancez `dbp help` pour obtenir l'aide exacte de votre version.
 
 ## 🔐 Modèle de sécurité
 
@@ -178,7 +198,7 @@ Consultez **[Sécurité, vérification et limites](docs/GUIDE_FR.md#inspection-e
 
 Les releases GitHub stables sont configurées pour déclencher le publisher APT réutilisable après la construction du paquet Debian. Les pré-releases sont exclues. La publication nécessite le secret GitHub `GPG_PRIVATE_KEY`, dont l'empreinte primaire doit correspondre à celle épinglée dans l'installeur.
 
-Une CI de validation verte ne prouve pas à elle seule qu'un déploiement Pages réel ou une installation cliente a réussi. La prochaine release stable devra valider toute la chaîne de publication, de signature et d'installation APT.
+Debup 5.0.0 a été publié par ce chemin et validé de bout en bout : construction de la release, dépôt GitHub Pages signé servant la 5.0.0, et mise à jour cliente depuis la série expérimentale en préservant sources, jetons et paquets suivis.
 
 ## 🧩 Compatibilité
 

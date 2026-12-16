@@ -8,7 +8,7 @@
 
 **Discover · Inspect · Install · Track · Update**
 
-A lightweight, open-source package manager for Debian and Ubuntu that connects APT with compatible `.deb` packages from GitHub Releases.
+A lightweight, open-source package manager for Debian and Ubuntu that connects APT with compatible `.deb` packages from GitHub Releases, with a stable JSON API (schema 1) for scripts and graphical frontends.
 
 <p>
 <a href="https://github.com/Ruraam/debup/releases"><img src="https://img.shields.io/github/v/release/Ruraam/debup?style=for-the-badge&color=16a34a" alt="Latest release"></a>
@@ -33,6 +33,13 @@ Debian's package ecosystem is dependable. GitHub Releases host thousands of upst
 
 > **Not a sandbox:** GitHub `.deb` packages are installed as native system packages. Their maintainer scripts may run with root privileges.
 
+## 🆕 New in 5.0
+
+- **JSON API (schema 1):** `dbp --json` for search (including streamed NDJSON), catalog, inspect, stats, config, doctor, history and transactions — pure JSON on stdout, tokens never emitted. See [docs/JSON-API.md](docs/JSON-API.md).
+- **Transactional plans:** installs, removals and updates simulate first, preview their plan, and apply only after explicit confirmation and re-verification; plans can be cancelled and expire after 24 hours.
+- **Curated catalog:** 591 deb-get-synchronized entries with descriptions, categories and declared architectures.
+- **History, doctor, undo:** every transaction is journaled, `dbp doctor` diagnoses the system, and `dbp undo` reinstalls a verified previous GitHub release after a dry run.
+
 ## APT and GitHub in one workflow
 
 | Your goal | Command |
@@ -41,6 +48,7 @@ Debian's package ecosystem is dependable. GitHub Releases host thousands of upst
 | Inspect an upstream package | `dbp inspect Ruraam/Uraam` |
 | Install and track a GitHub release | `dbp install Ruraam/Uraam` |
 | Preview updates | `dbp upgrade --dry-run` |
+| Automate it | `dbp --json search terminal` |
 
 ## ✨ Highlights
 
@@ -54,6 +62,9 @@ Debian's package ecosystem is dependable. GitHub Releases host thousands of upst
 | 🛡️ **APT safeguards** | Simulate relevant transactions, reject removal plans and use `--no-remove` where applicable. |
 | 🔄 **Update tracking** | Check tracked GitHub applications alongside native APT updates. |
 | 🧪 **Dry-run** | Preview supported operations before applying changes. |
+| 🧾 **JSON API** | Schema-1 `--json` output and streamed `--jsonl` search for automation and GUIs. |
+| 📚 **Curated catalog** | 591 synchronized entries with descriptions, categories and declared architectures. |
+| 🩺 **Diagnostics & history** | `dbp doctor` health checks and a journal of every transaction. |
 | 📌 **Package holds** | Use native `apt-mark hold/unhold`. |
 | 🌍 **Localization** | CLI translations: EN, FR, DE, ES, IT and PT. |
 
@@ -130,6 +141,14 @@ dbp upgrade --dry-run
 
 # List tracked GitHub sources
 dbp list
+
+# Machine-readable JSON (schema 1)
+dbp --json search terminal
+dbp --json install Ruraam/Uraam        # plan only: previews, never applies
+dbp --json install --apply <transaction_id>
+dbp --json plan --cancel <transaction_id>
+dbp doctor
+dbp history
 ```
 
 Install a specific upstream release with `dbp install owner/repository@tag`.
@@ -148,11 +167,13 @@ Install a specific upstream release with `dbp install owner/repository@tag`.
 | `remove <package>` | `-r` | Purge and untrack a package |
 | `pin <package>` / `unpin <package>` | `-p` / `-n` | Hold or unhold a package |
 | `stats` | `-S` | Show package, cache and API status |
+| `history` | — | Show past transactions |
+| `doctor` | — | Diagnose dpkg, sources, cache and quota |
 | `token [PAT]` | `-t` | Configure a GitHub token |
 | `clean` | `-c` | Clean supported caches |
 | `help` | `-h` | Display help |
 
-Global options are command-specific: `--dry-run` / `-d` previews supported operations; `--yes` / `-y` accepts supported prompts. Run `dbp help` for the exact CLI help of your installed version.
+Global options are command-specific: `--dry-run` / `-d` previews supported operations; `--yes` / `-y` accepts supported prompts; `--json` selects the schema-1 JSON API (add `--jsonl` to `search` to stream NDJSON results). Run `dbp help` for the exact CLI help of your installed version.
 
 ## 🔐 Security model
 
@@ -161,6 +182,7 @@ Global options are command-specific: `--dry-run` / `-d` previews supported opera
 - A checksum proves consistency with the published checksum file; it does not independently authenticate the publisher.
 - Debian maintainer scripts may execute as root. Inspect unfamiliar packages with `dbp inspect`.
 - debup simulates relevant APT transactions and refuses plans that remove installed packages; `--no-remove` is also used where applicable.
+- Transaction plans are re-verified (staged-file checksum, installed version, fresh APT simulation fingerprint) before applying; stale plans are refused, and abandoned plans can be cancelled or expire after 24 hours.
 - Installed packages are native system packages. **debup does not sandbox applications.**
 
 See **[Security, verification and limitations](docs/USER_GUIDE.md#package-inspection-and-integrity)** before installing software from an unfamiliar publisher.
@@ -168,6 +190,7 @@ See **[Security, verification and limitations](docs/USER_GUIDE.md#package-inspec
 ## 📚 Documentation
 
 - **[Complete user & administrator guide (EN)](docs/USER_GUIDE.md)**
+- [JSON API reference (EN)](docs/JSON-API.md)
 - **[Guide utilisateur et administrateur (FR)](docs/GUIDE_FR.md)**
 - **[Guía completa en español](docs/GUIA_ES.md)**
 - [Release history](https://github.com/Ruraam/debup/releases)
@@ -178,7 +201,7 @@ See **[Security, verification and limitations](docs/USER_GUIDE.md#package-inspec
 
 Stable GitHub Releases are configured to trigger the reusable APT publisher after the Debian package build. Prereleases are excluded. Publishing requires the repository secret `GPG_PRIVATE_KEY`, whose primary fingerprint must match the value pinned in the installer.
 
-A green validation CI run does not by itself prove a real Pages deployment or client installation. The next stable release must validate the complete publishing, signature and APT client path.
+Debup 5.0.0 was published through this path and validated end to end: release build, signed GitHub Pages repository serving 5.0.0, and a client upgrade from the experimental series preserving sources, tokens and tracked packages.
 
 ## 🧩 Compatibility
 

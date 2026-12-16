@@ -54,6 +54,9 @@ Debian ofrece un ecosistema de paquetes fiable. GitHub Releases aloja miles de p
 | **Protección APT** | Simula transacciones y rechaza planes que eliminarían paquetes instalados. |
 | **Seguimiento** | Comprueba nuevas versiones de proyectos GitHub registrados. |
 | **Dry-run** | Previsualiza las operaciones compatibles. |
+| **API JSON** | Salida `--json` esquema 1 y búsqueda `--jsonl` en streaming para automatización e interfaces gráficas. |
+| **Catálogo curado** | 591 entradas sincronizadas con descripciones, categorías y arquitecturas declaradas. |
+| **Diagnóstico e historial** | Comprobaciones `dbp doctor` y registro de cada transacción. |
 | **Bloqueo de paquetes** | Usa `apt-mark hold/unhold`. |
 | **Idiomas** | Mensajes CLI en inglés, francés, alemán, español, italiano y portugués. |
 
@@ -105,6 +108,13 @@ El instalador interactivo ofrece tres métodos: el repositorio APT oficial, la �
   <p><em>Elige el método que mejor se adapte a tu sistema.</em></p>
 </div>
 
+## Novedades de la 5.0
+
+- **API JSON (esquema 1):** `dbp --json` para búsqueda (incluido streaming NDJSON), catálogo, inspección, estadísticas, configuración, diagnóstico, historial y transacciones — JSON puro en stdout, tokens nunca mostrados. Ver [docs/JSON-API.md](docs/JSON-API.md).
+- **Planes transaccionales:** instalaciones, eliminaciones y actualizaciones simulan primero, previsualizan su plan y se aplican solo tras confirmación explícita y reverificación; los planes pueden cancelarse y caducan a las 24 horas.
+- **Catálogo curado:** 591 entradas sincronizadas desde deb-get con descripciones, categorías y arquitecturas declaradas.
+- **Historial, diagnóstico, deshacer:** cada transacción se registra, `dbp doctor` diagnostica el sistema y `dbp undo` reinstala una versión anterior de GitHub verificada tras una simulación.
+
 ## Inicio rápido
 
 ```bash
@@ -132,6 +142,14 @@ dbp upgrade --dry-run
 
 # Mostrar fuentes registradas
 dbp list
+
+# JSON legible por máquina (esquema 1)
+dbp --json search terminal
+dbp --json install Ruraam/Uraam        # solo plan: previsualiza, nunca aplica
+dbp --json install --apply <transaction_id>
+dbp --json plan --cancel <transaction_id>
+dbp doctor
+dbp history
 ```
 
 Para instalar una release concreta:
@@ -157,11 +175,13 @@ dbp install propietario/repositorio@vX.Y.Z
 | `pin <paquete>` | `-p` | Bloquea un paquete con APT |
 | `unpin <paquete>` | `-n` | Libera un bloqueo APT |
 | `stats` | `-S` | Muestra el estado de paquetes y cachés |
+| `history` | — | Muestra las transacciones pasadas |
+| `doctor` | — | Diagnostica dpkg, fuentes, caché y cuota |
 | `token [PAT]` | `-t` | Configura un token GitHub |
 | `clean` | `-c` | Limpia cachés compatibles |
 | `help` | `-h` | Muestra la ayuda |
 
-Añade `--dry-run` o `-d` a los comandos compatibles para previsualizar acciones. Añade `--yes` o `-y` a los flujos compatibles para aceptar confirmaciones de forma no interactiva. El soporte depende del comando: consulta `dbp help`.
+Añade `--dry-run` o `-d` a los comandos compatibles para previsualizar acciones. Añade `--yes` o `-y` a los flujos compatibles para aceptar confirmaciones de forma no interactiva. Añade `--json` para la API JSON esquema 1 (`--jsonl` con `search` para transmitir resultados NDJSON). El soporte depende del comando: consulta `dbp help`.
 
 ## Seguridad y confianza
 
@@ -175,7 +195,7 @@ Añade `--dry-run` o `-d` a los comandos compatibles para previsualizar acciones
 
 Las releases estables de GitHub llaman al workflow reutilizable de publicación APT después de construir el paquete Debian. Las pre-releases quedan excluidas. El workflow necesita el secreto `GPG_PRIVATE_KEY` y una huella de clave pública coincidente con la fijada por el instalador.
 
-La CI verde valida los trabajos ejecutados, pero una publicación real todavía debe comprobarse con una release estable: despliegue Pages, metadatos firmados e instalación APT desde un cliente.
+Debup 5.0.0 se publicó por esta vía y se validó de extremo a extremo: compilación de la release, repositorio firmado en GitHub Pages sirviendo 5.0.0 y actualización de cliente desde la serie experimental preservando fuentes, tokens y paquetes registrados.
 
 ## Compatibilidad
 
