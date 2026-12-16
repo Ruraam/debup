@@ -3394,30 +3394,46 @@ debup_config_json_cmd() {
 
 
 debup_catalog_category() {
-    local haystack="${1} ${2:-}"
+    local name="$1"
+    case "$name" in
+        steam|lutris|heroic*|minecraft*|gamescope|retroarch|dolphin-emu) printf 'gaming\n'; return ;;
+        bitwarden|keepass*|vault*|clamav|fail2ban|lynis) printf 'security\n'; return ;;
+        localsend|syncthing|filezilla|qbittorrent|transmission*|deluge*|amule|insomnia|postman|bruno) printf 'network\n'; return ;;
+        nautilus|dolphin|thunar|pcmanfm*|nemo|doublecmd|ranger|nnn|yazi|vifm) printf 'filemanager\n'; return ;;
+        gimp|inkscape|krita|blender|darktable|rawtherapee|scribus|fontforge|mypaint|pinta|shotwell|gwenview|nomacs) printf 'graphics\n'; return ;;
+        audacity|audacious|clementine|rhythmbox|strawberry|lollypop|spotify*|pavucontrol|mopidy|ncmpcpp|cmus) printf 'audio\n'; return ;;
+        vlc|mpv|mplayer|obs-studio|kdenlive|celluloid|totem|jellyfin|plex*|openshot|pitivi|yt-dlp) printf 'video\n'; return ;;
+        obsidian|joplin|zotero|typora|notion*|onlyoffice*|libreoffice*) printf 'office\n'; return ;;
+        foot|alacritty|kitty|wezterm|tmux|zellij|byobu|screen) printf 'terminal\n'; return ;;
+        qemu*|virtualbox|vmware*|gnome-boxes|libvirt|virt-manager) printf 'virtualization\n'; return ;;
+        git|docker|kubectl|terraform|ansible|hyperfine|ripgrep|fd-find|fzf|bat|eza|zoxide|starship|tealdeer|jc|neovim|vim|emacs|codium|vscode|idea*|pycharm*|intellij*|android-studio|github*|gitlab*) printf 'development\n'; return ;;
+        bottom|btop|htop|fastfetch|neofetch|inxi|bpytop|stacer|timeshift|borg*|snapper) printf 'system\n'; return ;;
+        rsync|bleachbit|qalculate|copyq|cliphist|diodon|file-roller|engrampa) printf 'utilities\n'; return ;;
+    esac
+    local haystack="${name} ${2:-}"
     haystack="${haystack,,}"
     case "$haystack" in
-        *browser*|*chromium*|*firefox*|*librewolf*|*waterfox*|*floorp*|*midori*|*epiphany*|*vivaldi*|*brave*|tor-browser*|zen-browser*) printf 'browser\n' ;;
-        *telegram*|*whatsapp*|*signal*|*discord*|*matrix*|*thunderbird*|*chat*|*mail*|geary|mumble|vesktop|*zoom*|skype) printf 'chat\n' ;;
-        *ollama*|*lm-studio*|*chatgpt*|*openai*|*gpt*|*llm*|*whisper*|*stable-diffusion*|*comfyui*|*huggingface*|gpt4all*|*invokeai*|*open-webui*|*"artificial intelligence"*) printf 'ai\n' ;;
-        steam|lutris|heroic*|minecraft*|gamescope|itch*|*game*|*emulator*|retroarch|dolphin-emu) printf 'gaming\n' ;;
-        tor*|*vpn*|bitwarden|keepass*|vault*|gpg*|clamav|fail2ban|lynis) printf 'security\n' ;;
-        localsend|syncthing|filezilla|transmission*|qbittorrent|deluge*|amule|insomnia|postman|bruno|*download*|*torrent*|*ftp*) printf 'network\n' ;;
-        nautilus|dolphin|thunar|pcmanfm*|nemo|doublecmd|ranger|nnn|yazi|vifm|*file*manager*) printf 'filemanager\n' ;;
-        gimp|inkscape|krita|blender|darktable|rawtherapee|scribus|fontforge|mypaint|pinta|shotwell|gwenview|nomacs|*graphics*|*photo*editor*) printf 'graphics\n' ;;
-        audacity|audacious|clementine|rhythmbox|strawberry|lollypop|spotify*|alsa*|pipewire|pavucontrol|mopidy|ncmpcpp|cmus|*audio*) printf 'audio\n' ;;
-        vlc|mpv|mplayer|obs-studio|kdenlive|celluloid|totem|jellyfin|plex*|openshot|pitivi|yt-dlp|*video*) printf 'video\n' ;;
-        *player*|*media*|minitube) printf 'media\n' ;;
-        libreoffice*|onlyoffice*|obsidian|joplin|notion*|typora|zotero|evince|okular|*office*|*note*|*pdf*) printf 'office\n' ;;
-        foot|alacritty|kitty|wezterm|*terminal*|tmux|zellij|screen|byobu) printf 'terminal\n' ;;
-        qemu*|virtualbox|vmware*|gnome-boxes|boxes|libvirt|virt-manager) printf 'virtualization\n' ;;
-        *system*|timeshift|borg*|snapper|grsync) printf 'system\n' ;;
-        git|github*|gitlab*|*code*|codium|vscode|neovim|vim|emacs|*studio*|idea*|pycharm*|intellij*|android-studio|docker|kubectl|terraform|ansible|hyperfine|ripgrep|fd-find|fzf|bat|eza|zoxide|starship|tealdeer|jc|*development*|*compiler*) printf 'development\n' ;;
-        bottom|btop|htop|fastfetch|neofetch|inxi|bpytop|stacer) printf 'system\n' ;;
-        rsync|bleachbit|*calculator*|qalculate|copyq|cliphist|diodon|file-roller|engrampa|*archive*|7zip*|unzip|zip) printf 'utilities\n' ;;
+        *browser*|*chromium*|*firefox*|*librewolf*|*waterfox*|*floorp*|*midori*|*epiphany*|*vivaldi*|*brave*|*tor-browser*|*zen-browser*) printf 'browser\n' ;;
+        *telegram*|*whatsapp*|*signal*|*discord*|*matrix*|*thunderbird*|*chat*|*mail*|*geary*|*mumble*|*vesktop*|*zoom*|*skype*|*messages*|*messaging*) printf 'chat\n' ;;
+        *ollama*|*lm-studio*|*chatgpt*|*openai*|*gpt*|*llm*|*whisper*|*stable-diffusion*|*comfyui*|*huggingface*|*gpt4all*|*invokeai*|*open-webui*|*"artificial intelligence"*) printf 'ai\n' ;;
+        *game*|*emulator*|retroarch|*steam*|*lutris*|*minecraft*) printf 'gaming\n' ;;
+        *vpn*|*bitwarden*|*keepass*|*vault*|*gpg*|*clamav*|*fail2ban*|*lynis*|*password*|*authentication*|*authenticator*|*2fa*) printf 'security\n' ;;
+        *download*|*torrent*|*ftp*|*cloud*|*synchron*|*sync*|*"file transfer"*|*sharing*) printf 'network\n' ;;
+        *file*manager*|*"file browser"*) printf 'filemanager\n' ;;
+        *graphics*|*photo*editor*|*"image editor"*|*3d*|*"model editor"*) printf 'graphics\n' ;;
+        *audio*|*music*) printf 'audio\n' ;;
+        *video*|*player*|*stream*|*screenshot*) printf 'video\n' ;;
+        *media*|minitube) printf 'media\n' ;;
+        *office*|*note*|*pdf*|*document*|*"knowledge base"*|*whiteboard*|*workspace*|*markdown*|*"text editor"*|*kanban*|*todo*) printf 'office\n' ;;
+        *terminal*|*command-line*|*"command line"*) printf 'terminal\n' ;;
+        *qemu*|*virtualbox*|*vmware*|*libvirt*|*virt-manager*|*boxes*) printf 'virtualization\n' ;;
+        *terraform*|*kubernetes*|*k8s*|*graphql*|*docker*|*kubectl*|*ansible*|*sql*|*database*|*"git client"*|*"git gui"*|*"version control"*|*compiler*|*development*|*ide*|*"api client"*) printf 'development\n' ;;
+        *system*|*monitor*|*gpu*|*battery*|*backup*) printf 'system\n' ;;
+        *calculator*|*clipboard*|*archive*|*tracker*|*launcher*|*reminder*) printf 'utilities\n' ;;
         *) printf 'other\n' ;;
     esac
 }
+
 
 debup_catalog_entries_json() {
     local limit="${1:-0}"
