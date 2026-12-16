@@ -82,6 +82,14 @@ CONF_DIR="/etc/debup"
 SOURCES_FILE="${CONF_DIR}/sources.list"
 HISTORY_FILE="${DEBUP_HISTORY_FILE:-/var/lib/debup/history.jsonl}"
 PLAN_DIR="${DEBUP_PLAN_DIR:-/var/lib/debup/plans}"
+DEBUP_PROBE_CONCURRENCY=4
+if [[ -r "${CONF_DIR}/config.sh" ]]; then
+    # shellcheck source=/dev/null
+    source "${CONF_DIR}/config.sh"
+fi
+[[ "$DEBUP_PROBE_CONCURRENCY" =~ ^[0-9]+$ ]] || DEBUP_PROBE_CONCURRENCY=4
+if [[ "$DEBUP_PROBE_CONCURRENCY" -lt 1 ]]; then DEBUP_PROBE_CONCURRENCY=1; fi
+if [[ "$DEBUP_PROBE_CONCURRENCY" -gt 16 ]]; then DEBUP_PROBE_CONCURRENCY=16; fi
 
 TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/debup.XXXXXX") || {
     printf 'Unable to create a secure temporary directory.\n' >&2
@@ -1868,7 +1876,7 @@ debup_search_json() {
                 printf '%s' "$?" > "${pf_dir}/${pf_idx}.rc"
             ) &
             pf_idx=$((pf_idx + 1))
-            while [[ "$(jobs -rp | wc -l)" -ge 4 ]]; do
+            while [[ "$(jobs -rp | wc -l)" -ge "$DEBUP_PROBE_CONCURRENCY" ]]; do
                 wait -n 2>/dev/null || wait
             done
         done
@@ -2230,6 +2238,19 @@ debup_updates_json() {
     [[ "$complete" == "true" ]]
 }
 
+debup_quota_fetch() {
+    GH_REM=""
+    GH_LIMIT=""
+    GH_RESET=""
+    local rate_headers="" rate_status=0
+    rate_headers="$(curl -s -D - -o /dev/null --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 "${AUTH_HEADER[@]}" "https://api.github.com/rate_limit" 2>/dev/null)" || rate_status=$?
+    [[ "$rate_status" -eq 0 ]] || return 1
+    GH_REM="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-remaining:' | tr -d '\r' | awk '{print $2}')"
+    GH_LIMIT="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-limit:' | tr -d '\r' | awk '{print $2}')"
+    GH_RESET="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-reset:' | tr -d '\r' | awk '{print $2}')"
+    [[ -n "$GH_REM" && -n "$GH_LIMIT" ]]
+}
+
 debup_stats_json() {
     local apt_total=0
     apt_total="$(dpkg-query -f '${binary:Package}\n' -W 2>/dev/null | wc -l | tr -d ' ')"
@@ -2251,12 +2272,11 @@ debup_stats_json() {
     if [[ -r "$catalog_path" ]]; then
         catalog_entries="$(wc -l < "$catalog_path" | tr -d ' ')"
     fi
-    local rate_headers="" rate_status=0 gh_rem="" gh_limit="" gh_reset=""
-    rate_headers="$(curl -s -D - -o /dev/null --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 "${AUTH_HEADER[@]}" "https://api.github.com/rate_limit" 2>/dev/null)" || rate_status=$?
-    if [[ "$rate_status" -eq 0 ]]; then
-        gh_rem="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-remaining:' | tr -d '\r' | awk '{print $2}')"
-        gh_limit="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-limit:' | tr -d '\r' | awk '{print $2}')"
-        gh_reset="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-reset:' | tr -d '\r' | awk '{print $2}')"
+    local gh_rem="" gh_limit="" gh_reset=""
+    if debup_quota_fetch; then
+        gh_rem="$GH_REM"
+        gh_limit="$GH_LIMIT"
+        gh_reset="$GH_RESET"
     fi
     local network_ok=false
     [[ -n "$gh_rem" && -n "$gh_limit" ]] && network_ok=true
@@ -3184,6 +3204,164 @@ debup_inspect_json() {
           errors: [], complete: true}'
 }
 
+debup_config_data_json() {
+    local version=""
+    version="$(dpkg-query -W -f='${Version}' debup 2>/dev/null | tr -d '\r')"
+    [[ -n "$version" ]] || version="unknown"
+    local authenticated=false
+    [[ "${#AUTH_HEADER[@]}" -gt 0 ]] && authenticated=true
+    local quota_obj="null"
+    if debup_quota_fetch; then
+        [[ "$GH_RESET" =~ ^[0-9]+$ ]] || GH_RESET=0
+        quota_obj="$(jq -cn --argjson remaining "$GH_REM" --argjson limit "$GH_LIMIT" --argjson reset_at "$GH_RESET" '{remaining: $remaining, limit: $limit, reset_at: $reset_at}')"
+    fi
+    local -A pinned_map=()
+    local held=""
+    while IFS= read -r held; do
+        [[ -n "$held" ]] && pinned_map["$held"]=1
+    done < <(apt-mark showhold 2>/dev/null)
+    local sources_tmp=""
+    sources_tmp="$(mktemp "${TEMP_DIR}/debup-config-sources.XXXXXX")"
+    : > "$sources_tmp"
+    local tracked_count=0
+    if [[ -f "$SOURCES_FILE" ]]; then
+        local pkg="" repo=""
+        while IFS='|' read -r pkg repo || [[ -n "$pkg" ]]; do
+            [[ "$pkg" =~ ^# ]] && continue
+            [[ -n "$pkg" && -n "$repo" ]] || continue
+            tracked_count=$((tracked_count + 1))
+            local status="active"
+            [[ -v pinned_map["$pkg"] ]] && status="pinned"
+            jq -cn --arg package "$pkg" --arg repo "$repo" --arg status "$status" '{package: $package, repo: $repo, status: $status}' >> "$sources_tmp"
+        done < "$SOURCES_FILE"
+    fi
+    local sources_json="[]"
+    sources_json="$(jq -s -c '.' "$sources_tmp")"
+    rm -f -- "$sources_tmp"
+    local locked_json="[]"
+    locked_json="$(apt-mark showhold 2>/dev/null | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+    local cache_bytes=0
+    if [[ -d "$CACHE_API_DIR" ]]; then
+        cache_bytes="$(du -sb "$CACHE_API_DIR" 2>/dev/null | cut -f1)"
+        [[ "$cache_bytes" =~ ^[0-9]+$ ]] || cache_bytes=0
+    fi
+    local catalog_entries=0
+    local catalog_path="${SCRIPT_DIR}/../share/debup/curated_db.txt"
+    if [[ -r "$catalog_path" ]]; then
+        catalog_entries="$(wc -l < "$catalog_path" | tr -d ' ')"
+    fi
+    jq -cn --arg version "$version" --argjson authenticated "$(json_bool "$authenticated")" \
+        --argjson quota "$quota_obj" --argjson sources "$sources_json" --argjson tracked_count "$tracked_count" \
+        --argjson cache_size_bytes "$cache_bytes" --argjson catalog_entries "$catalog_entries" \
+        --argjson probe_concurrency "$DEBUP_PROBE_CONCURRENCY" --argjson locked_packages "$locked_json" \
+        '{version: $version, authenticated: $authenticated, quota: $quota, sources: $sources,
+          tracked_count: $tracked_count, cache_size_bytes: $cache_size_bytes,
+          catalog_entries: $catalog_entries, probe_concurrency: $probe_concurrency,
+          locked_packages: $locked_packages}'
+}
+
+debup_config_write_concurrency() {
+    local value="$1"
+    local tmp_file=""
+    tmp_file="$($ELEVATE mktemp "${CONF_DIR}/.config.XXXXXX")" || return 1
+    if ! printf '# debup user configuration\nDEBUP_PROBE_CONCURRENCY=%s\n' "$value" | $ELEVATE tee "$tmp_file" >/dev/null; then
+        $ELEVATE rm -f -- "$tmp_file" >/dev/null 2>&1 || true
+        return 1
+    fi
+    $ELEVATE mv -f -- "$tmp_file" "${CONF_DIR}/config.sh"
+}
+
+debup_config_set_concurrency() {
+    local value="$1"
+    [[ "$value" =~ ^[0-9]+$ ]] || return 2
+    if [[ "$value" -lt 1 || "$value" -gt 16 ]]; then
+        return 2
+    fi
+    debup_config_write_concurrency "$value" || return 1
+    DEBUP_PROBE_CONCURRENCY="$value"
+    return 0
+}
+
+debup_config_cmd() {
+    if [[ "${1:-}" == "set" ]]; then
+        if [[ "${2:-}" != "probe_concurrency" || -z "${3:-}" ]]; then
+            echo -e "${RED}Usage: dbp config set probe_concurrency <1-16>${NC}" >&2
+            return 2
+        fi
+        debup_config_set_concurrency "$3" || {
+            echo -e "${RED}Invalid probe_concurrency value: ${3} (expected 1-16)${NC}" >&2
+            return 2
+        }
+        printf 'probe_concurrency=%s\n' "$DEBUP_PROBE_CONCURRENCY"
+        return 0
+    fi
+    if [[ -n "${1:-}" ]]; then
+        echo -e "${RED}Usage: dbp config [set probe_concurrency <1-16>]${NC}" >&2
+        return 2
+    fi
+    local data_json=""
+    data_json="$(debup_config_data_json)"
+    echo -e "${BLUE}---------------------------------------${NC}"
+    printf "${BLUE}::${NC} ${BOLD}Debup configuration${NC}\n"
+    printf '  version: %s\n' "$(jq -r '.version' <<< "$data_json")"
+    printf '  authenticated: %s\n' "$(jq -r '.authenticated' <<< "$data_json")"
+    if [[ "$(jq -r '.quota != null' <<< "$data_json")" == "true" ]]; then
+        printf '  quota: %s/%s\n' "$(jq -r '.quota.remaining' <<< "$data_json")" "$(jq -r '.quota.limit' <<< "$data_json")"
+    else
+        printf '  quota: unavailable\n'
+    fi
+    printf '  probe_concurrency: %s\n' "$(jq -r '.probe_concurrency' <<< "$data_json")"
+    printf '  catalog entries: %s\n' "$(jq -r '.catalog_entries' <<< "$data_json")"
+    printf '  cache bytes: %s\n' "$(jq -r '.cache_size_bytes' <<< "$data_json")"
+    printf '  tracked packages: %s\n' "$(jq -r '.tracked_count' <<< "$data_json")"
+    jq -r '.locked_packages | if length == 0 then "  locked packages: none" else "  locked packages: " + join(", ") end' <<< "$data_json"
+    echo -e "${BLUE}---------------------------------------${NC}"
+}
+
+debup_config_json_cmd() {
+    if [[ "${1:-}" == "set" ]]; then
+        if [[ "${2:-}" != "probe_concurrency" || -z "${3:-}" ]]; then
+            jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
+                '{schema: $schema, command: "config", applied: false, errors: [{source: "usage", message: "usage: config set probe_concurrency <1-16>"}], complete: false}'
+            return 2
+        fi
+        debup_config_set_concurrency "$3" || {
+            jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg value "$3" \
+                '{schema: $schema, command: "config", applied: false, errors: [{source: "usage", message: ($value + " is not a valid probe_concurrency (expected 1-16)")}], complete: false}'
+            return 2
+        }
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson value "$DEBUP_PROBE_CONCURRENCY" \
+            '{schema: $schema, command: "config", action: "set", key: "probe_concurrency", value: $value, applied: true, errors: [], complete: true}'
+        return 0
+    fi
+    if [[ -n "${1:-}" ]]; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
+            '{schema: $schema, command: "config", data: null, errors: [{source: "usage", message: "usage: config [set probe_concurrency <1-16>]"}], complete: false}'
+        return 2
+    fi
+    local data_json=""
+    data_json="$(debup_config_data_json)"
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson data "$data_json" \
+        '{schema: $schema, command: "config", data: $data, errors: [], complete: true}'
+}
+
+
+debup_catalog_category() {
+    case "$1" in
+        *browser*|chromium|firefox*|librewolf|waterfox|floorp|midori|epiphany|vivaldi|brave*|tor-browser|zen|zen-browser) printf 'browser\n' ;;
+        *telegram*|*whatsapp*|*signal*|*discord*|element*|*matrix*|*thunderbird*|*mail*|geary|mumble|vesktop|zoom|skype) printf 'chat\n' ;;
+        steam|lutris|heroic*|minecraft*|gamescope|itch*|*game*) printf 'gaming\n' ;;
+        tor*|*vpn*|bitwarden|keepass*|vault*|gpg*|clamav|fail2ban|lynis) printf 'security\n' ;;
+        localsend|syncthing|filezilla|transmission*|qbittorrent|deluge*|amule|insomnia|postman|bruno|*download*|*torrent*) printf 'network\n' ;;
+        *player*|vlc|mpv|mplayer|spotify*|yt-dlp|obs-studio|audacity|blender|gimp|inkscape|krita|kdenlive|pipewire|audacious|jellyfin|plex*) printf 'media\n' ;;
+        libreoffice*|onlyoffice*|obsidian|joplin|notion*|typora|zotero|evince|okular|*office*) printf 'office\n' ;;
+        foot|alacritty|kitty|wezterm|*terminal*|tmux|zellij|screen|byobu) printf 'terminal\n' ;;
+        *system*|timeshift|borg*|rsync|grsync|stacer|bleachbit|bpytop|bottom|btop|htop|fastfetch|neofetch|inxi|snapper) printf 'system\n' ;;
+        git|github*|gitlab*|*code*|codium|vscode|neovim|vim|emacs|*studio*|idea*|pycharm*|intellij*|android-studio|docker|kubectl|terraform|ansible|hyperfine|ripgrep|fd-find|fzf|bat|eza|zoxide|starship|tealdeer|jc) printf 'development\n' ;;
+        *) printf 'other\n' ;;
+    esac
+}
+
 debup_catalog_entries_json() {
     local limit="${1:-0}"
     local catalog_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
@@ -3191,18 +3369,37 @@ debup_catalog_entries_json() {
         printf '[]'
         return 0
     fi
-    awk -F'|' -v limit="$limit" '
-        (NF != 3 && NF != 4) || $2 != "github" { next }
-        $1 !~ /^[a-z0-9][a-z0-9+.-]*$/ { next }
-        $3 !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/ { next }
-        NF == 4 && $4 !~ /^[a-z0-9][a-z0-9+.-]*$/ { next }
-        {
-            count++
-            if (limit > 0 && count > limit) exit
-            printf "%s\t%s\t%s\n", $1, $3, (NF == 4 ? $4 : "")
-        }
-    ' "$catalog_file" | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], repo: .[1], source: "catalog", expected_package: (if .[2] == "" then null else .[2] end)})'
+    local arch_file="${SCRIPT_DIR}/../share/debup/curated_arch.txt"
+    local -A arch_map=()
+    if [[ -r "$arch_file" ]]; then
+        local arch_name="" arch_list=""
+        while IFS=$'\t' read -r arch_name arch_list; do
+            [[ -n "$arch_name" ]] && arch_map["$arch_name"]="$arch_list"
+        done < "$arch_file"
+    fi
+    local tsv_file=""
+    tsv_file="$(mktemp "${TEMP_DIR}/debup-catalog.XXXXXX")" || { printf '[]'; return 0; }
+    local count=0
+    local name="" provider="" repo="" expected=""
+    while IFS='|' read -r name provider repo expected || [[ -n "$name" ]]; do
+        [[ "$provider" == "github" ]] || continue
+        [[ "$name" =~ ^[a-z0-9][a-z0-9+.-]*$ ]] || continue
+        [[ "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
+        if [[ -n "$expected" && ! "$expected" =~ ^[a-z0-9][a-z0-9+.-]*$ ]]; then
+            expected=""
+        fi
+        count=$((count + 1))
+        if [[ "$limit" -gt 0 && "$count" -gt "$limit" ]]; then
+            break
+        fi
+        local archs_csv="${arch_map[$name]:-}"
+        archs_csv="${archs_csv// /,}"
+        printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$repo" "$expected" "$archs_csv" "$(debup_catalog_category "$name")" >> "$tsv_file"
+    done < "$catalog_file"
+    jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], repo: .[1], source: "catalog", expected_package: (if .[2] == "" then null else .[2] end), architectures: (.[3] | split(",") | map(select(length > 0)) | unique), category: .[4]})' "$tsv_file"
+    rm -f -- "$tsv_file"
 }
+
 
 debup_catalog_text() {
     local limit=0 prev="" arg
@@ -3407,6 +3604,11 @@ if [ "$JSON_MODE" = "true" ]; then
         catalog)
             shift
             debup_catalog_json_cmd "$@"
+            exit $?
+            ;;
+        config)
+            shift
+            debup_config_json_cmd "$@"
             exit $?
             ;;
         history)
@@ -3677,6 +3879,11 @@ case "$1" in
         debup_catalog_text "$@"
         ;;
 
+    config)
+        shift
+        debup_config_cmd "$@"
+        ;;
+
     history)
         shift
         debup_history_text "$@"
@@ -3710,7 +3917,8 @@ case "$1" in
         printf "  ${CYAN}%-32s${NC} ${GRAY}%s${NC}\n" "-t, auth, token [PAT]"          "$MSG_HELP_AUTH"
         printf "  ${CYAN}%-32s${NC} ${GRAY}%s${NC}\n" "history [show [<id>]]"           "${MSG_HELP_HISTORY:-Show transaction history}"
         printf "  ${CYAN}%-32s${NC} ${GRAY}%s${NC}\n" "doctor"                          "${MSG_HELP_DOCTOR:-Diagnose dpkg, sources, cache and quota state}"
-        printf "  ${CYAN}%-32s${NC} ${GRAY}%s${NC}\n\n" "undo --dry-run"                "${MSG_HELP_UNDO:-Propose undoing the last transaction (dry-run only)}"
+        printf "  ${CYAN}%-32s${NC} ${GRAY}%s${NC}\n" "undo --dry-run"                "${MSG_HELP_UNDO:-Propose undoing the last transaction (dry-run only)}"
+        printf "  ${CYAN}%-32s${NC} ${GRAY}%s${NC}\n\n" "config [set probe_concurrency <n>]" "${MSG_HELP_CONFIG:-Show or tune Debup configuration}"
 
         echo -e "${BOLD}${MSG_HELP_SEC_OPTIONS}${NC}"
         printf "  ${CYAN}%-32s${NC} ${GRAY}%s${NC}\n" "-d, --dry-run"                    "$MSG_HELP_DRY"

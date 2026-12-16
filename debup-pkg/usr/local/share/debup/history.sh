@@ -191,11 +191,10 @@ debup_doctor_collect() {
         check_name="catalog"; check_status="warn"; check_detail="curated catalog file is missing"
     fi
     jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    local rate_headers="" rate_status=0 gh_rem="" gh_limit=""
-    rate_headers="$(curl -s -D - -o /dev/null --connect-timeout 10 --max-time 15 --retry 1 --retry-delay 1 "${AUTH_HEADER[@]}" "https://api.github.com/rate_limit" 2>/dev/null)" || rate_status=$?
-    if [[ "$rate_status" -eq 0 ]]; then
-        gh_rem="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-remaining:' | tr -d '\r' | awk '{print $2}')"
-        gh_limit="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-limit:' | tr -d '\r' | awk '{print $2}')"
+    local gh_rem="" gh_limit=""
+    if debup_quota_fetch; then
+        gh_rem="$GH_REM"
+        gh_limit="$GH_LIMIT"
     fi
     if [[ -n "$gh_rem" && -n "$gh_limit" ]]; then
         check_name="github_api"; check_status="ok"; check_detail="quota remaining $gh_rem/$gh_limit"

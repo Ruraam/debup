@@ -9,14 +9,17 @@ IFS=$'\n\t'
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
 readonly CATALOG_FILE="${REPO_ROOT}/curated_db.txt"
+readonly ARCH_FILE="${REPO_ROOT}/curated_arch.txt"
 readonly SOURCE_REPO="https://github.com/wimpysworld/deb-get.git"
 
 WORK_DIR=""
 TMP_CATALOG=""
+TMP_ARCH=""
 
 cleanup() {
     [[ -z "${WORK_DIR}" ]] || rm -rf -- "$WORK_DIR"
     [[ -z "${TMP_CATALOG}" ]] || rm -f -- "$TMP_CATALOG"
+    [[ -z "${TMP_ARCH}" ]] || rm -f -- "$TMP_ARCH"
 }
 trap cleanup EXIT
 
@@ -31,6 +34,7 @@ done
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/debup-catalog.XXXXXX")"
 TMP_CATALOG="$(mktemp "${REPO_ROOT}/.curated_db.txt.XXXXXX")"
+TMP_ARCH="$(mktemp "${REPO_ROOT}/.curated_arch.txt.XXXXXX")"
 
 printf '[*] Cloning deb-get recipes...\n'
 git clone --depth 1 --filter=blob:none "$SOURCE_REPO" "$WORK_DIR/deb-get" ||
@@ -91,6 +95,13 @@ for recipe in "${recipe_files[@]}"; do
         else
             printf '%s|github|%s\n' "$package_name" "$github_repo" >> "$TMP_CATALOG"
         fi
+        arch_list="$(sed -n "s/^ARCHS_SUPPORTED=[\"']\([a-z0-9 ]*\)[\"'].*/\1/p" "$recipe" | awk 'NR == 1')"
+        if [[ -n "$arch_list" ]]; then
+            arch_list="$(printf '%s' "$arch_list" | sed 's/\bi686\b/i386/g' | awk '{ for (i = 1; i <= NF; i++) if (!seen[$i]++) printf "%s%s", (out ? " " : ""), $i, out = 1 } END { print "" }')"
+        fi
+        if [[ -n "$arch_list" && "$arch_list" =~ ^(amd64|arm64|armhf|i386|all)([ ](amd64|arm64|armhf|i386|all))*$ ]]; then
+            printf '%s\t%s\n' "$package_name" "$arch_list" >> "$TMP_ARCH"
+        fi
         continue
     fi
 
@@ -106,12 +117,15 @@ done
 # preserves the previous catalog.
 EXTRAS_FILE="${REPO_ROOT}/curated_extras.txt"
 if [[ -r "$EXTRAS_FILE" ]]; then
-    awk '/^[[:space:]]*(#|$)/ { next } { print }' "$EXTRAS_FILE" >> "$TMP_CATALOG"
+    awk -F'|' '/^[[:space:]]*(#|$)/ { next } NF == 5 { if ($4 == "") print $1 "|" $2 "|" $3; else print } NF != 5 { print }' "$EXTRAS_FILE" >> "$TMP_CATALOG"
+    awk -F'|' '/^[[:space:]]*(#|$)/ { next } NF == 5 && $5 != "" { print $1 "\t" $5 }' "$EXTRAS_FILE" >> "$TMP_ARCH"
 fi
 
 if [[ -s "$TMP_CATALOG" ]]; then
     LC_ALL=C sort -u -o "$TMP_CATALOG" "$TMP_CATALOG" ||
         die "Failed to sort the generated catalog."
+    LC_ALL=C sort -u -o "$TMP_ARCH" "$TMP_ARCH" ||
+        die "Failed to sort the generated architecture list."
 else
     die "Catalog generation produced no entries; preserving the existing catalog."
 fi
@@ -130,10 +144,24 @@ awk -F'|' '
     }
 ' "$TMP_CATALOG" || die "Generated catalog failed validation or contains ambiguous package names."
 
+awk -F'\t' '
+    NF != 2 || $1 !~ /^[a-z0-9][a-z0-9+.-]*$/ { exit 1 }
+    {
+        n = split($2, tokens, " ")
+        if (n == 0) exit 1
+        for (i = 1; i <= n; i++) {
+            if (tokens[i] != "amd64" && tokens[i] != "arm64" && tokens[i] != "armhf" && tokens[i] != "i386" && tokens[i] != "all") exit 1
+        }
+    }
+' "$TMP_ARCH" || die "Generated architecture list failed validation."
+
 total="$(wc -l < "$TMP_CATALOG")"
 chmod 0644 "$TMP_CATALOG" || die "Failed to set catalog permissions."
 mv -f -- "$TMP_CATALOG" "$CATALOG_FILE" || die "Failed to atomically replace the catalog."
 TMP_CATALOG=""
+chmod 0644 "$TMP_ARCH" || die "Failed to set architecture list permissions."
+mv -f -- "$TMP_ARCH" "$ARCH_FILE" || die "Failed to atomically replace the architecture list."
+TMP_ARCH=""
 
 printf '[+] Catalog synchronized: %s packages written to %s\n' "$total" "$CATALOG_FILE"
 printf '\n--- Sample entries ---\n'

@@ -178,6 +178,9 @@ FAKE
 
 cat > "$TEST_DIR/fakebin/apt-mark" <<'FAKE'
 #!/usr/bin/env bash
+if [[ "${1:-}" == "showhold" ]]; then
+    printf '%s\n' 'lockedpkg'
+fi
 exit 0
 FAKE
 
@@ -505,6 +508,20 @@ run_json --json doctor
 jq_assert '.checks[] | select(.name == "dpkg_audit") | .status == "fail"' "doctor dpkg audit failure"
 FAKE_DPKG_AUDIT_FAIL=""
 export FAKE_DPKG_AUDIT_FAIL
+
+# --- config ---------------------------------------------------------------------------
+run_json --json config
+[[ "$JSON_RC" -eq 0 ]] || fail "config exit code"
+jq_assert '.data.version != "" and .data.probe_concurrency == 4 and .data.tracked_count >= 2' "config data"
+jq_assert '.data.locked_packages | index("lockedpkg") != null' "config locked packages"
+run_json --json config set probe_concurrency 8
+[[ "$JSON_RC" -eq 0 ]] || fail "config set exit code"
+jq_assert '.applied == true and .value == 8' "config set envelope"
+grep -Fq 'DEBUP_PROBE_CONCURRENCY=8' "$TEST_DIR/etc/debup/config.sh" || fail "config file was not written"
+run_json --json config
+jq_assert '.data.probe_concurrency == 8' "config persisted concurrency"
+run_json --json config set probe_concurrency 99
+[[ "$JSON_RC" -eq 2 ]] || fail "config invalid value exit code $JSON_RC"
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"
