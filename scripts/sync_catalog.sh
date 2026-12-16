@@ -10,16 +10,19 @@ readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
 readonly CATALOG_FILE="${REPO_ROOT}/curated_db.txt"
 readonly ARCH_FILE="${REPO_ROOT}/curated_arch.txt"
+readonly DESC_FILE="${REPO_ROOT}/curated_desc.txt"
 readonly SOURCE_REPO="https://github.com/wimpysworld/deb-get.git"
 
 WORK_DIR=""
 TMP_CATALOG=""
 TMP_ARCH=""
+TMP_DESC=""
 
 cleanup() {
     [[ -z "${WORK_DIR}" ]] || rm -rf -- "$WORK_DIR"
     [[ -z "${TMP_CATALOG}" ]] || rm -f -- "$TMP_CATALOG"
     [[ -z "${TMP_ARCH}" ]] || rm -f -- "$TMP_ARCH"
+    [[ -z "${TMP_DESC}" ]] || rm -f -- "$TMP_DESC"
 }
 trap cleanup EXIT
 
@@ -35,6 +38,7 @@ done
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/debup-catalog.XXXXXX")"
 TMP_CATALOG="$(mktemp "${REPO_ROOT}/.curated_db.txt.XXXXXX")"
 TMP_ARCH="$(mktemp "${REPO_ROOT}/.curated_arch.txt.XXXXXX")"
+TMP_DESC="$(mktemp "${REPO_ROOT}/.curated_desc.txt.XXXXXX")"
 
 printf '[*] Cloning deb-get recipes...\n'
 git clone --depth 1 --filter=blob:none "$SOURCE_REPO" "$WORK_DIR/deb-get" ||
@@ -102,6 +106,11 @@ for recipe in "${recipe_files[@]}"; do
         if [[ -n "$arch_list" && "$arch_list" =~ ^(amd64|arm64|armhf|i386|all)([ ](amd64|arm64|armhf|i386|all))*$ ]]; then
             printf '%s\t%s\n' "$package_name" "$arch_list" >> "$TMP_ARCH"
         fi
+        desc_list="$(sed -n "s/^SUMMARY=[\"']\(.*\)[\"']$/\1/p" "$recipe" | awk 'NR == 1')"
+        if [[ -n "$desc_list" ]]; then
+            desc_clean="$(printf '%s' "$desc_list" | tr '\t\r' '  ' | cut -c 1-200)"
+            printf '%s\t%s\n' "$package_name" "$desc_clean" >> "$TMP_DESC"
+        fi
         continue
     fi
 
@@ -126,6 +135,8 @@ if [[ -s "$TMP_CATALOG" ]]; then
         die "Failed to sort the generated catalog."
     LC_ALL=C sort -u -o "$TMP_ARCH" "$TMP_ARCH" ||
         die "Failed to sort the generated architecture list."
+    LC_ALL=C sort -u -o "$TMP_DESC" "$TMP_DESC" ||
+        die "Failed to sort the generated description list."
 else
     die "Catalog generation produced no entries; preserving the existing catalog."
 fi
@@ -162,6 +173,11 @@ TMP_CATALOG=""
 chmod 0644 "$TMP_ARCH" || die "Failed to set architecture list permissions."
 mv -f -- "$TMP_ARCH" "$ARCH_FILE" || die "Failed to atomically replace the architecture list."
 TMP_ARCH=""
+awk -F'\t' 'NF != 2 || $1 !~ /^[a-z0-9][a-z0-9+.-]*$/ { exit 1 }' "$TMP_DESC" ||
+    die "Generated description list failed validation."
+chmod 0644 "$TMP_DESC" || die "Failed to set description list permissions."
+mv -f -- "$TMP_DESC" "$DESC_FILE" || die "Failed to atomically replace the description list."
+TMP_DESC=""
 
 printf '[+] Catalog synchronized: %s packages written to %s\n' "$total" "$CATALOG_FILE"
 printf '\n--- Sample entries ---\n'

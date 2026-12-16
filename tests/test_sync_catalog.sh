@@ -22,6 +22,7 @@ destination="${@: -1}"
 mkdir -p "$destination/01-main/packages"
 cat > "$destination/01-main/packages/github-app" <<'RECIPE'
 ARCHS_SUPPORTED="amd64 arm64"
+SUMMARY='A fixture GitHub application'
 get_github_releases "vendor/github-app"
 RECIPE
 cat > "$destination/01-main/packages/direct-app" <<'RECIPE'
@@ -69,6 +70,10 @@ expected_arch=$'extra-app\tall\ngithub-app\tamd64 arm64'
 actual_arch="$(cat "${REPO_DIR}/curated_arch.txt")"
 [[ "$actual_arch" == "$expected_arch" ]] || {
     printf 'FAIL: unexpected generated architecture list\nExpected:\n%s\nActual:\n%s\n' "$expected_arch" "$actual_arch" >&2
+    exit 1
+}
+[[ "$(cat "${REPO_DIR}/curated_desc.txt")" == $'github-app\tA fixture GitHub application' ]] || {
+    printf 'FAIL: unexpected generated description list\nActual:\n%s\n' "$(cat "${REPO_DIR}/curated_desc.txt")" >&2
     exit 1
 }
 

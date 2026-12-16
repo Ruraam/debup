@@ -148,6 +148,7 @@ jobs:
           dpkg-deb --contents "$work_dir/debup-ci.deb" >/dev/null
           cmp -s curated_db.txt debup-pkg/usr/local/share/debup/curated_db.txt
           cmp -s curated_arch.txt debup-pkg/usr/local/share/debup/curated_arch.txt
+          cmp -s curated_desc.txt debup-pkg/usr/local/share/debup/curated_desc.txt
           dpkg-deb --fsys-tarfile "$work_dir/debup-ci.deb" | tar -tf - | grep -Fx "./usr/local/share/debup/curated_db.txt" >/dev/null
 
           sudo apt-get install -y curl jq
