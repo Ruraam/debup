@@ -215,6 +215,7 @@ debup_doctor_collect() {
         check_name="history"; check_status="ok"; check_detail="no history recorded yet"
     fi
     jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
+    debup_plan_prune_expired
     local plan_count=0
     if [[ -d "$PLAN_DIR" ]]; then
         plan_count="$(find "$PLAN_DIR" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"

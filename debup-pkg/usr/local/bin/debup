@@ -2323,11 +2323,18 @@ debup_tx_ensure_plan_dir() {
     fi
 }
 
+debup_plan_prune_expired() {
+    [[ -d "$PLAN_DIR" ]] || return 0
+    find "$PLAN_DIR" -maxdepth 1 -type f -name '*.json' -mmin +1440 -delete 2>/dev/null || $ELEVATE find "$PLAN_DIR" -maxdepth 1 -type f -name '*.json' -mmin +1440 -delete 2>/dev/null || true
+    find "$PLAN_DIR" -maxdepth 1 -type f -name '*.deb' -mmin +1440 -delete 2>/dev/null || $ELEVATE find "$PLAN_DIR" -maxdepth 1 -type f -name '*.deb' -mmin +1440 -delete 2>/dev/null || true
+}
+
 debup_tx_fingerprint() {
     printf '%s\n%s' "$1" "$2" | sha256sum | cut -d' ' -f1
 }
 
 debup_tx_write_plan() {
+    debup_plan_prune_expired
     local plan_json="$1"
     local tmp_file="${PLAN_DIR}/.${TXN_ID}.tmp"
     printf '%s\n' "$plan_json" | $ELEVATE tee "$tmp_file" >/dev/null 2>&1 || return 1
@@ -2338,6 +2345,15 @@ debup_tx_load_plan() {
     local txn_id="$1"
     [[ "$txn_id" =~ ^[A-Za-z0-9-]{8,80}$ ]] || return 1
     [[ -f "${PLAN_DIR}/${txn_id}.json" ]] || return 1
+    local mtime="" age=0
+    mtime="$(stat -c %Y "${PLAN_DIR}/${txn_id}.json" 2>/dev/null || echo 0)"
+    age=$(( $(date +%s) - mtime ))
+    if [[ "$age" -gt 86400 ]]; then
+        debup_tx_delete_plan "$txn_id"
+        TXN_ERROR="transaction plan expired"
+        TXN_ERROR_CODE="plan_expired"
+        return 1
+    fi
     TXN_PLAN_JSON="$(cat "${PLAN_DIR}/${txn_id}.json")"
     jq -e 'type == "object" and (.transaction_id | type == "string")' <<< "$TXN_PLAN_JSON" >/dev/null 2>&1
 }
@@ -3075,6 +3091,37 @@ debup_tx_upgrade_json() {
     [[ "$plan_complete" == "true" ]]
 }
 
+debup_tx_plan_json() {
+    local mode="" txn_id="" prev="" arg=""
+    for arg in "$@"; do
+        if [[ "$prev" == "--cancel" ]]; then
+            txn_id="$arg"
+            mode="cancel"
+            prev=""
+            continue
+        fi
+        case "$arg" in
+            --cancel) prev="--cancel" ;;
+            *)
+                debup_json_unsupported "plan"
+                return 2
+                ;;
+        esac
+    done
+    if [[ "$mode" != "cancel" || -z "$txn_id" || "$prev" == "--cancel" ]]; then
+        debup_json_unsupported "plan"
+        return 2
+    fi
+    if [[ ! "$txn_id" =~ ^[A-Za-z0-9-]{8,80}$ ]]; then
+        debup_tx_error_envelope "plan" "cancel" "invalid transaction id" "usage"
+        return 2
+    fi
+    debup_tx_delete_plan "$txn_id"
+    jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$txn_id" \
+        '{schema: $schema, command: "plan", action: "cancel", transaction_id: $transaction_id, cancelled: true, errors: [], complete: true}'
+    return 0
+}
+
 debup_tx_update_single_json() {
     local pkg="$1"
     if [[ -z "$pkg" || ! -f "$SOURCES_FILE" ]]; then
@@ -3660,6 +3707,11 @@ if [ "$JSON_MODE" = "true" ]; then
         upgrade|-u|-U)
             shift
             debup_tx_upgrade_json "$@"
+            exit $?
+            ;;
+        plan)
+            shift
+            debup_tx_plan_json "$@"
             exit $?
             ;;
         inspect|audit|-I)

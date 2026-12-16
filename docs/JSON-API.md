@@ -58,7 +58,13 @@ exists, staged file checksum and metadata still match, the installed
 version is still `version_from`, and a fresh APT simulation hashes
 to the planned fingerprint. Any drift is refused with
 `code:"plan_stale"` and no changes. Applied plans are consumed
-(deleted); failed applies keep the plan for inspection. Global
+(deleted); failed applies keep the plan for inspection. Plans expire
+after 24 hours (pruned when a new plan is written and by `doctor`;
+loading an expired plan refuses with `code:"plan_expired"`), and a
+prepared plan the user abandons can be deleted explicitly with
+`dbp --json plan --cancel <transaction_id>`, which removes the plan and
+its staged file and answers `{command:"plan", action:"cancel",
+cancelled:true, complete:true}` (idempotent). Global
 upgrade plans reference per-package subplan ids and apply them
 sequentially after the APT phase, each re-verified the same way.
 Every applied or failed transaction appends one JSON-Lines entry to
