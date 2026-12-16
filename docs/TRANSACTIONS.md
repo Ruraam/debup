@@ -1,0 +1,43 @@
+# Transactions, history and recovery — design
+
+Current state (4.2.3, unchanged in 5.0-dev): every Debup transaction
+goes through the same guarded paths.
+
+- **Install/upgrade a GitHub package** (`check_and_update`): fetch
+  release → select the single compatible asset → validate selection →
+  download atomically → validate `.deb` metadata and version floor →
+  verify publisher checksum when present → refuse held packages →
+  APT simulation (`apt-get --simulate install`) → refuse if the plan
+  removes/purges anything → `apt-get --no-remove install` → record
+  tracking in `/etc/debup/sources.list` atomically.
+- **APT packages** use the same simulation-first pattern.
+- **Remove** purges through APT and removes the tracking record
+  atomically; Debup-tracked packages are untracked via `dbp -r`.
+
+## Phase 5 design (planned, not yet implemented)
+
+- **History log**: append-only JSON-lines at
+  `/var/lib/debup/history.jsonl`, one object per Debup-initiated
+  transaction outcome: `{time, command, package, repo, source,
+  old_version, new_version, action, success, error}`. Written only
+  after the transaction's final APT result is known; failed
+  transactions are logged too. No sqlite dependency (keeps the
+  Bash-only footprint); rotation is the administrator's `logrotate`
+  concern. Inspiration: OMA's transaction history (see
+  AUDIT-OMA.md), adapted to a flat log Debup's own paths can write.
+- **`dbp history [--json]`**: tail/read the log — text mode prints a
+  compact table; JSON mode emits schema-1 `{entries:[...]}`.
+- **`dbp undo --dry-run`**: propose inverse operations for the last
+  successful transaction (reinstall previous versions when the exact
+  `.deb` is still available from its release, or remove newly
+  installed packages) and print the APT simulation for confirmation.
+  Undo is transactional advice, never a filesystem or data restore,
+  and it re-runs every guard above before applying anything.
+- **`dbp doctor [--json]`**: read-only diagnostics — `dpkg --audit`
+  output, half-configured/unpacked packages, APT lock holders,
+  sources.list validity, cache size/health, quota state, catalog
+  entry count, and the last history entries with failures.
+- **Interrupted transactions**: detection is `dpkg --audit` plus
+  Debup's own staging leftovers; recovery stays with APT/dpkg
+  (`dpkg --configure -a`, `apt-get -f install`) — Debup reports the
+  state and the safe next command, it does not force-repair.

@@ -21,6 +21,8 @@ fi
 destination="${@: -1}"
 mkdir -p "$destination/01-main/packages"
 cat > "$destination/01-main/packages/github-app" <<'RECIPE'
+ARCHS_SUPPORTED="amd64 arm64"
+SUMMARY='A fixture GitHub application'
 get_github_releases "vendor/github-app"
 RECIPE
 cat > "$destination/01-main/packages/direct-app" <<'RECIPE'
@@ -56,12 +58,22 @@ expected_preserved=$'preserve|github|owner/repository\ngithub-app|github|vendor/
 
 # Successful synchronization must include literal supported entries (both
 # quote styles), maintainer extras, and preserve explicit mappings.
-printf '# maintainer extras\n\nextra-app|github|vendor/extra-app\n' > "${REPO_DIR}/curated_extras.txt"
+printf '# maintainer extras\n\nextra-app|github|vendor/extra-app||all\n' > "${REPO_DIR}/curated_extras.txt"
 MOCK_GIT_FAIL=0 "${REPO_DIR}/scripts/sync_catalog.sh" >/dev/null
 expected=$'extra-app|github|vendor/extra-app\ngithub-app|github|vendor/github-app|github-app-deb\nsingle-quoted-app|github|vendor/single-app'
 actual="$(cat "$CATALOG")"
 [[ "$actual" == "$expected" ]] || {
     printf 'FAIL: unexpected generated catalog\nExpected:\n%s\nActual:\n%s\n' "$expected" "$actual" >&2
+    exit 1
+}
+expected_arch=$'extra-app\tall\ngithub-app\tamd64 arm64'
+actual_arch="$(cat "${REPO_DIR}/curated_arch.txt")"
+[[ "$actual_arch" == "$expected_arch" ]] || {
+    printf 'FAIL: unexpected generated architecture list\nExpected:\n%s\nActual:\n%s\n' "$expected_arch" "$actual_arch" >&2
+    exit 1
+}
+[[ "$(cat "${REPO_DIR}/curated_desc.txt")" == $'github-app\tA fixture GitHub application' ]] || {
+    printf 'FAIL: unexpected generated description list\nActual:\n%s\n' "$(cat "${REPO_DIR}/curated_desc.txt")" >&2
     exit 1
 }
 

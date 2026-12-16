@@ -1,0 +1,41 @@
+# Security model
+
+Debup's protections are unchanged by 5.0 and were not weakened for
+the JSON API. Summary of the mechanisms in force (see the user
+guides for operational detail):
+
+- **Downloads**: HTTPS only (`--proto '=https'`, redirect proto
+  pinned), atomic staging files, bounded connect/total timeouts with
+  limited retries, empty-download rejection.
+- **Asset selection**: release JSON is validated structurally;
+  exactly one compatible `.deb` asset must exist for the selected
+  release; asset names are restricted to a safe filename pattern;
+  architecture must match the dpkg architecture or be `all`.
+- **Package validation**: downloaded `.deb` metadata (package,
+  version, architecture) is checked against expectations when known;
+  version floors from the release tag are enforced; publisher
+  SHA-256 checksum assets are verified when present, and their
+  absence is reported (`publisher_checksum_unavailable`) rather than
+  hidden. As the guides note, a checksum from the same publisher
+  detects corruption/mismatch, it does not independently authenticate
+  the publisher.
+- **Transactions**: every install/upgrade/remove plan is first
+  simulated with APT; any plan that would remove or purge installed
+  packages is refused; real installs use `--no-remove`. Held
+  (`apt-mark hold`) packages are refused. Debup never passes force
+  options to dpkg (no `--force-*`, no `--allow-downgrade` bypasses).
+- **Secrets**: GitHub tokens are stored 0600, never printed, and
+  never appear in JSON output (covered by a dedicated test).
+- **Filesystem**: temp work happens in a private mktemp directory,
+  cache writes are atomic (temp file + rename) with 0700/0600
+  permissions, configuration writes are atomic, and API failures are
+  fail-closed — stale cached data is never substituted for a failed
+  request.
+- **JSON mode**: stdout carries only the envelope; a command whose
+  JSON form does not exist yet refuses to run (exit 2) instead of
+  mixing text into a machine-readable stream.
+- **Source changes**: installing a GitHub build of a package that APT
+  also provides is an explicit user action in both UIs. Debup
+  presents the candidate (version, repository, limitations) and runs
+  the full validation/simulation path; recency alone never triggers
+  an automatic swap.

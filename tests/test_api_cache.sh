@@ -14,13 +14,18 @@ cat > "$TEST_DIR/bin/curl" <<'CURL'
 set -u
 output=""
 write_format=""
+dump=""
 while (($#)); do
     case "$1" in
         -o) output="$2"; shift 2 ;;
         -w) write_format="$2"; shift 2 ;;
+        -D) dump="$2"; shift 2 ;;
         *) shift ;;
     esac
 done
+if [[ -n "$dump" && "$dump" != "-" ]]; then
+    printf 'HTTP/2 %s\nETag: %s\n\n' "${CURL_HTTP_CODE:-200}" "${CURL_ETAG:-\"fake-etag\"}" > "$dump"
+fi
 [[ -n "$output" ]] || exit 2
 if [[ -n "${CURL_MARKER:-}" ]]; then
     printf 'called\n' >> "$CURL_MARKER"
@@ -165,4 +170,51 @@ grep -Fq 'stale cached data will not be used' "$TEST_DIR/403.err" || {
     exit 1
 }
 
-printf 'PASS: GitHub API cache freshness, failure handling, HTTP 404/403 semantics, atomic writes, permissions, and dry-run behavior\n'
+# ETag revalidation: a stale entry with a stored ETag is revalidated
+# conditionally; a 304 serves the cached body and refreshes its mtime.
+DRY_RUN=false
+CACHE_API_DIR="$TEST_DIR/cache"
+export CURL_EXIT=0
+CURL_HTTP_CODE=200
+CURL_ETAG='"v1-etag"'
+CURL_BODY='{"tag_name":"v3.0"}'
+export CURL_HTTP_CODE CURL_ETAG CURL_BODY
+etag_endpoint="repos/example/etag/releases/latest"
+etag_key="$(printf '%s' "$etag_endpoint" | sha256sum)"
+etag_key="${etag_key%% *}"
+etag_cache="$CACHE_API_DIR/$etag_key.json"
+etag_out="$(fetch_github_api "$etag_endpoint" 30)"
+[[ "$etag_out" == '{"tag_name":"v3.0"}' ]] || {
+    printf 'FAIL: ETag priming fetch returned unexpected body: %s\n' "$etag_out" >&2
+    exit 1
+}
+[[ -f "$etag_cache.etag" && "$(cat "$etag_cache.etag")" == '"v1-etag"' ]] || {
+    printf 'FAIL: ETag sidecar was not stored\n' >&2
+    exit 1
+}
+touch -d '2 hours ago' "$etag_cache"
+CURL_HTTP_CODE=304
+CURL_BODY=''
+export CURL_HTTP_CODE CURL_BODY
+etag_out="$(fetch_github_api "$etag_endpoint" 30)"
+[[ "$etag_out" == '{"tag_name":"v3.0"}' ]] || {
+    printf 'FAIL: 304 revalidation did not serve the cached body: %s\n' "$etag_out" >&2
+    exit 1
+}
+find "$etag_cache" -mmin '-30' -print -quit 2>/dev/null | grep -q . || {
+    printf 'FAIL: 304 revalidation did not refresh the cache timestamp\n' >&2
+    exit 1
+}
+rm -f "$CURL_MARKER"
+etag_out="$(fetch_github_api "$etag_endpoint" 30)"
+[[ "$etag_out" == '{"tag_name":"v3.0"}' && ! -e "$CURL_MARKER" ]] || {
+    printf 'FAIL: revalidated cache entry was not served as fresh\n' >&2
+    exit 1
+}
+staging_etag=("$CACHE_API_DIR"/.etag.*)
+[[ "${#staging_etag[@]}" -eq 0 ]] || {
+    printf 'FAIL: ETag staging files were left behind\n' >&2
+    exit 1
+}
+
+printf 'PASS: GitHub API cache freshness, failure handling, HTTP 404/403 semantics, ETag revalidation, atomic writes, permissions, and dry-run behavior\n'

@@ -20,12 +20,14 @@ jobs:
           chmod +x scripts/sync_catalog.sh
           ./scripts/sync_catalog.sh
           install -m 0644 curated_db.txt debup-pkg/usr/local/share/debup/curated_db.txt
+          install -m 0644 curated_arch.txt debup-pkg/usr/local/share/debup/curated_arch.txt
+          install -m 0644 curated_desc.txt debup-pkg/usr/local/share/debup/curated_desc.txt
 
       - name: Commit and push catalog
         run: |
           git config --local user.name "github-actions[bot]"
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git add curated_db.txt debup-pkg/usr/local/share/debup/curated_db.txt
+          git add curated_db.txt curated_arch.txt curated_desc.txt debup-pkg/usr/local/share/debup/curated_db.txt debup-pkg/usr/local/share/debup/curated_arch.txt debup-pkg/usr/local/share/debup/curated_desc.txt
           if git diff --staged --quiet; then
             echo "[-] Aucun changement détecté."
           else

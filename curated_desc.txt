@@ -1,0 +1,589 @@
+activitywatch	The best free and open-source automated time tracker. Cross-platform, extensible, privacy-focused.
+affine	Open-source knowledge base combining documents, whiteboards, and databases.
+ali	HTTP load-testing TUI that renders real-time latency graphs in the terminal.
+alsa-scarlett-gui	alsa-scarlett-gui is a Gtk4 GUI for the ALSA controls presented by the Linux kernel Focusrite Scarlett2 Mixer Driver
+altair	Feature-rich GraphQL client IDE for debugging APIs.
+alto	Cross-platform desktop application for synchronising multiple cloud storage providers.
+amdgpu-top	A tool to display AMD GPU usage.
+android-messages-desktop	Run Android Messages as a desktop app.
+ang-kor-git	A modern, fast, beautiful open-source Git client.
+antares	Modern open-source SQL desktop client for MySQL, PostgreSQL, and SQLite.
+antimicrox	A graphical program used to map keyboard buttons and mouse controls to a gamepad.
+aonsoku	Polished desktop music client for Navidrome and Subsonic servers.
+appflowy	AppFlowy is the AI collaborative workspace where you achieve more without losing control of your data. The leading open source Notion alternative.
+appimagelauncher	A free and open source MIT licensed app that makes your Linux desktop AppImage ready. Integrate AppImages to your application launcher with one click, and manage, update and remove them from there.
+aptakube	Desktop client for Kubernetes cluster management.
+arcmd	Native desktop Markdown editor and viewer.
+arduino-cli	All-in-one command-line tool for Arduino development.
+argonaut	Interactive terminal user interface for inspecting and syncing Argo CD applications.
+aster-mail	End-to-end encrypted email with post-quantum protection, PGP, aliases and custom domains.
+asyar	Open-source, extensible keyboard launcher in the style of Raycast and Alfred.
+atmos	Workflow automation CLI for composing Terraform, OpenTofu, and Helmfile stacks.
+authelia	Open-source Single Sign-On multi-factor authentication server.
+authme	Simple cross-platform two-factor (2FA) authenticator app for desktop.
+autosubsync	Automatic subtitle synchronization tool for videos and audio files.
+aws-sso-cli	Secure AWS IAM Identity Center credential manager for the command line.
+azuredatastudio	Data management tool for working with SQL Server, Azure SQL DB and SQL DW.
+balena-etcher	Flash OS images to SD cards & USB drives, safely and easily.
+bat	A 'cat' clone with wings.
+battery-monitor	An X-platform utility tool developed on Python, notifies about charging, discharging, and critically low battery state of the battery on laptop.
+bazel	Fast, scalable, multi-language build and test system.
+bazelisk	User-friendly launcher that automatically selects the right Bazel version.
+beekeeper-studio	A modern, easy to use, and good looking SQL client for MySQL, Postgres, SQLite, SQL
+belphegor	Clipboard sync between machines over an encrypted peer-to-peer link.
+beszel-agent	Lightweight server monitoring agent with historical data, docker stats, and alerts. 
+bforartists	Full 3D creation suite forked from Blender with an icon-driven desktop UI.
+biopass	Face and fingerprint authentication for Linux through PAM, an alternative to Howdy.
+bitwarden	Open Source Password Manager.
+bk	Official command-line interface for triggering and inspecting Buildkite CI builds.
+bkt	Command-line interface for Bitbucket Data Center and Bitbucket Cloud.
+bleachbit	Delete unnecessary files to free valuable disk space and maintain privacy.
+blinko	Open-source self-hosted personal note card desktop application.
+blockbench	A low-poly 3D model editor
+bottom	Yet another cross-platform graphical process/system monitor.
+box	Private, on-device AI workbench for the Linux desktop.
+breaktimer	Configurable desktop break reminder to prevent eye strain and RSI.
+brisqi	An offline-first personal Kanban app.
+browsh	A fully interactive, real-time, and modern text-based browser rendered to TTYs and browsers.
+bruno	Open source IDE For Exploring and Testing APIs
+cable	PyQT application to dynamically modify Pipewire and Wireplumber settings at runtime.
+caddy	Fast and extensible multi-platform HTTP/1-2-3 web server with automatic HTTPS
+caprine	Elegant Facebook Messenger desktop app.
+carapace-bin	Multi-shell argument completion engine covering hundreds of command-line tools.
+chainner	Node-based image processing and AI upscaling GUI.
+changie	Fragment-based automated changelog manager avoiding merge conflicts.
+chaterm	Open-source desktop SSH and cloud infrastructure terminal client.
+cherrystudio	AI productivity studio with chat, agents, and multi-model support.
+chezmoi	Manage your dotfiles across multiple diverse machines, securely.
+chisel	Fast TCP and UDP tunnel transported over HTTP and secured via SSH.
+chronicler	Offline worldbuilding tool and local wiki desktop app for writers.
+chunker-electron	Open-source Minecraft world converter for Java and Bedrock editions.
+cinny	Open-source Matrix client for desktop built with Tauri.
+circleci	Official CLI for validating configs, publishing orbs, and running CircleCI jobs locally.
+civo	Official command-line interface for Civo cloud and managed Kubernetes.
+ciyue	Offline desktop dictionary supporting MDict, StarDict, and ZIM formats.
+clamav	Open source anti-virus toolkit
+claude-devtools	Desktop session log and tool-call inspector for Claude Code.
+cloudflared	Command-line client for Cloudflare Tunnel and DNS over HTTPS.
+code-server	Run Visual Studio Code on any machine and access it in the browser.
+codium	Community-driven, freely-licensed binary distribution of Microsoft's Code editor.
+colamd	Minimal cross-platform desktop Markdown editor.
+compress-o	Open-source desktop application to compress videos, images, and audio files offline.
+conan	Decentralised C and C++ package and build manager CLI.
+conftest	Test structured configuration files against Open Policy Agent Rego policies.
+cosign	Container Signing, Verification and Storage in an OCI registry.
+cpeditor	Desktop IDE tailored for competitive programming with code testing.
+croc	Easily and securely send files and folders between any two computers.
+crossmacro	Desktop automation app with macro recording, playback, scheduling and text expansion, aware of Wayland and X11.
+cw-tail	The best way to tail AWS CloudWatch Logs from your terminal.
+d2	Modern diagram scripting language that turns text into diagrams.
+dash-beam	Send files and folders anywhere in the world without storing in cloud - any size, any format, no accounts, no restrictions.
+dbgate	Database manager for MySQL, PostgreSQL, SQL Server, MongoDB, SQLite and others
+debup	Yay-like hybrid package manager bridging native APT and GitHub Releases.
+deck	Official declarative configuration, diff, and sync CLI for Kong API Gateway.
+deckcraft	Open-source native presentation and slide editor with PPTX, ODP, and PDF support.
+deemix	An electron app that wraps deemix-webui and lets you use the deemix-js library
+deepchat	Open-source multi-model desktop AI chat workspace supporting Ollama and cloud models.
+deltachat-desktop	Email-based decentralized messenger.
+denos	Desktop Nostr signer, decentralized identity manager, and cryptocurrency wallet
+deskcut	An easy-to-use linux app that lets you create Desktop Shortcuts hassle-free
+deskflow	Deskflow lets you share one mouse and keyboard between multiple computers on Windows, macOS and Linux.
+deskreen-ce	Deskreen turns any device with a web browser into a secondary screen for your computer.
+detectiteasy	die-engine - binary type detection
+diffyml	Structural YAML diff CLI for comparing Kubernetes manifests and configuration files.
+diskus	Minimal, parallelised Rust alternative to du -sh for rapid disk-usage measurement.
+dive	A tool for exploring each layer in a docker image.
+dnscontrol	Opinionated DNS-as-code CLI for testing and synchronising DNS zones across providers.
+dool	Python 3 successor to dstat for live CPU, disk, memory, and network resource tables.
+dopamine	Music player for organizing and listening to music
+dorion	Tiny alternative Discord client with a smaller footprint.
+dra	A command line tool to download release assets from GitHub.
+draw.io	Diagramming and whiteboarding app that wraps the core draw.io editor.
+du-dust	du + rust = dust. Like du but more intuitive.
+duf	Disk Usage/Free Utility - a better 'df' alternative.
+duplicati	Store securely encrypted backups in the cloud!
+dustracing2d	Dust Racing 2D is a traditional top-down car racing game including a level editor.
+duxdm	A simple, fast TUI display manager for the Linux console.
+earthly	Containerised, reproducible build automation CLI combining Makefiles and Dockerfiles.
+edit.net	A terminal text editor inspired by Microsoft Edit, with syntax highlighting and themes
+editorconfig-checker	Fast static linter verifying project files comply with .editorconfig rules.
+edrlab.thoriumreader	Cross-platform EPUB, PDF, DAISY, and audiobook reader.
+electerm	Open-source SSH, SFTP, serial, RDP, and VNC terminal and file manager GUI.
+electron-mail	Unofficial desktop client for Proton Mail and Tuta with local encrypted search.
+elecwhat	Simple desktop WhatsApp client for Linux
+elio	Fast, batteries-included Rust terminal file manager with image previews.
+emby-server	 Emby Server is a personal media server with apps on just about every device.
+emptyepsilon	A spaceship bridge simulator game
+en-croissant	Open-source chess GUI with engine analysis and game databases.
+ente	Desktop app for Ente Photos
+enteauth	Ente two-factor authenticator
+episteme	Episteme is a modern, full-featured document and e-book reader for Android and desktop, built with Kotlin Multiplatform and Compose.
+episteme-oss	Episteme OSS is a modern, offline-first, privacy-focused document and e-book reader for Android and desktop, built with Kotlin Multiplatform and Compose.
+equibop	Equibop is a customizable and privacy friendly Discord desktop app!
+escrcpy	Graphical scrcpy desktop client for mirroring and controlling Android devices.
+espanso	Cross-platform Text Expander written in Rust
+espanso-wayland	Cross-platform Text Expander written in Rust
+eversticky	Open-source sticky note client that syncs to Evernote.
+exifcleaner	 Cross-platform desktop GUI app to clean image metadata
+f2	Safe, dry-run-first command-line tool for batch renaming files and directories.
+f3d	Fast minimalist desktop 3D viewer supporting glTF, USD, STEP, and STL.
+fail2ban	 Daemon to ban hosts that cause multiple authentication errors 
+fastfetch	Fastfetch is a neofetch-like tool for fetching system information and displaying them in a pretty way. It is written in pure c, with performance and customizability in mind.
+fastly	Official command-line interface for managing Fastly CDN and Compute services.
+faugus-launcher	Lightweight Linux game launcher powered by UMU-Launcher and Proton.
+fd	A simple, fast and user-friendly alternative to 'find'.
+fedistar	Multi-column Fediverse client application for desktop
+feedflow	Minimalist cross-platform desktop RSS reader with feed sync.
+feishin	A modern self-hosted music player.
+ferdium	A messaging app for WhatsApp, Facebook Messenger, Slack, Telegram and many many more.
+ferrite-editor	Fast lightweight desktop editor for Markdown, JSON, YAML, and TOML.
+figma-linux	Unofficial Electron-based Figma desktop app for Linux.
+fileapex	Move files, share the clipboard and see phone notifications across your Android, Mac, Windows and Linux devices.
+filen	Filen Desktop client including Syncing, Virtual Drive mounting, S3, WebDAV, File Browsing, Chats, Notes, Contacts and more
+final2x	A cross-platform image super-resolution tool.
+flameshot	Flameshot is a free and open-source, cross-platform tool to take screenshots with many built-in features to save you time.
+flowkeeper	Flowkeeper is a free Pomodoro Technique desktop timer for power users.
+flying-carpet	Send and receive files wirelessly over ad-hoc Wi-Fi without shared infrastructure.
+folia-major	Cross-platform desktop music player for local libraries, Navidrome, and streaming with animated lyrics.
+folo	Next-generation RSS reader and information browser.
+fooyin	A customisable music player
+fortio	Lightweight HTTP, gRPC, and TCP load-testing CLI with latency histograms.
+franz	A messaging app for WhatsApp, Facebook Messenger, Slack, Telegram and many many more.
+freelens	Open-source Kubernetes desktop IDE without vendor telemetry.
+freeshow	A free and open-source presenter
+freetube	Open-source, privacy-focused YouTube desktop client.
+freeze	Generate images of code and terminal output.
+fresh-editor	A terminal text editor you can just use
+fzf	🌸 A command-line fuzzy finder
+g	A feature-rich, customizable, and cross-platform ls alternative.
+gale	Fast lightweight Rust and Tauri mod manager for Thunderstore games.
+ganttproject	GanttProject is a free project scheduling and management application.
+gb-studio	A quick and easy to use drag and drop retro game creator.
+gcm	Git Credential Manager (GCM) is a secure Git credential helper built on .NET that runs on Windows, macOS, and Linux.
+geforce-infinity	Open-source desktop client for GeForce NOW cloud gaming.
+getnf	Easily install Nerd Fonts from the terminal.
+gh	GitHub CLI brings GitHub to your terminal. Free and open source.
+git-bug	Distributed, offline-first bug tracker stored directly in Git objects with a TUI.
+git-cliff	Highly customisable changelog generator based on Conventional Commits.
+git-delta	A syntax-highlighting pager for 'git', 'diff', and 'grep' output.
+git-spice	CLI for creating, restacking, and submitting stacked Git branches and pull requests.
+git-town	High-level Git workflow automation for branches and pull requests.
+github-desktop	Simple collaboration from your desktop.
+gitsign	Keyless OIDC Git commit and tag signing CLI powered by Sigstore.
+gk	gk is GitKraken on the command line. It makes working across multiple repos easier with Workspaces, provides access to pull requests and issues from multiple services (GitHub, GitLab, Bitbucket, etc.)
+globalprotect-openconnect	GlobalProtect VPN desktop client powered by OpenConnect with SAML support.
+go-hass-agent	Native Home Assistant desktop companion reporting sensors and notifications.
+golangci-lint	Fast, parallel meta-linter runner for Go projects.
+google-chat-electron	An unofficial desktop app for Google Chat.
+goose	A local, extensible, open source AI agent that automates engineering tasks.
+gopass	Team-oriented password manager built on the standard Unix password store.
+gopeed	Modern, high-speed download manager supporting HTTP, BitTorrent, and Magnet links.
+goreleaser	Deliver Go binaries as fast, easily as possible.
+goreleaser-pro	Deliver Go binaries as fast, easily and as pro as possible.
+grant	Open-source licence compliance scanner for containers, filesystems, and SBOMs.
+granted	CLI for assuming and switching between multiple cloud IAM roles easily.
+greenlight-desktop	Open-source desktop client for Xbox Cloud Gaming and Xbox remote play.
+gridcoinresearch-qt	An open source cryptocurrency that rewards volunteer computing through BOINC.
+gridcraft	Open-source native spreadsheet application in Rust.
+grpcurl	Command-line tool for interacting with gRPC servers, like curl for gRPC.
+grype	A vulnerability scanner for container images and filesystems.
+guitar	Fast native Qt Git graphical client.
+handy	A free, open source, and extensible speech-to-text application that works completely offline.
+harmonymusic	Cross-platform open-source desktop music streaming player.
+hcloud-cli	Official command-line interface for managing Hetzner Cloud infrastructure.
+headlamp	Extensible Kubernetes web and desktop user interface.
+headscale	Open-source, self-hosted implementation of the Tailscale control server.
+helium-bin	Privacy-focused Chromium-based desktop web browser for Linux.
+helix	Post-modern modal text editor with built-in Tree-sitter and LSP support.
+helm-docs	Generates Markdown documentation automatically from Helm chart metadata.
+helmwave	Helmwave is helm3-native tool for deploying your Helm Charts.
+hermes-desktop	Desktop Companion for Hermes Agent
+heroic	An Open Source GOG and Epic games launcher.
+hexo-editor	Dedicated desktop editor for Hexo static blogs.
+hexyl	Command-line hex viewer with coloured output for different byte categories.
+hgrep	Human-friendly code search CLI displaying syntax-highlighted match context.
+hoppscotch	Open-source API development ecosystem desktop client.
+html2markdown	Command-line tool for converting HTML documents into clean Markdown.
+httm	Interactive CLI and TUI snapshot explorer for ZFS, Btrfs, NILFS2, and Restic.
+httptoolkit	Intercept, inspect and rewrite HTTP(S) traffic for debugging, testing and development.
+hubble.md	Local Markdown notepad desktop application.
+hugo	Open-source static site generator.
+hwatch	Modern Rust alternative to watch with a scrollable TUI, diff mode, and history.
+hydralauncher	Hydra is a game launcher that allows you to download, play, track your stats and manage your games all in one place.
+hyper	A terminal built on web technologies.
+hyperfine	A command-line benchmarking tool
+icy-draw	An ANSI/ASCII art editor with support for multiple character sets and file formats.
+icy-term	A BBS terminal that supports Telnet, SSH, ANSI, Avatar, PETSCII and more.
+icy-view	A viewer for ANSI, ASCII, and other BBS-era art file formats.
+ig	CNCF eBPF CLI for debugging and tracing Linux containers and Kubernetes.
+igdm	Continue your Instagram direct messages from your phone to your desktop.
+imgo	Desktop PNG, JPEG, and WebP image compression utility.
+imhex	A Hex Editor for Reverse Engineers, Programmers and people who value their retinas when working at 3 AM.
+input-remapper	🎮 ⌨ :An easy to use tool to change the mapping of your input device buttons.
+insomnia	The API Design Platform and API Client.
+ipfs-desktop	A peer-to-peer hypermedia protocol designed to preserve and grow humanity's knowledge by making the web upgradeable, resilient, and more open.
+ipscan	A fast and friendly network scanner
+iptvnator	Cross-platform IPTV player for M3U/M3U8 playlists and Xtream Codes, with XMLTV EPG support.
+irccloud-desktop	IRCCloud desktop application.
+jabref	The efficient way to collect, organize & discover.
+jan	An open source alternative to ChatGPT that runs 100% offline on your computer
+jc	JSON CLI output utility
+jello	CLI filter for JSON and JSON Lines using standard Python expression syntax.
+jellyfin-media-player	Jellyfin Media Player is a desktop client using jellyfin-web with embedded MPV player for the Jellyfin Media Server.
+jexiftoolgui	jExifToolGUI is a multi-platform java/Swing graphical frontend for the excellent command-line ExifTool application by Phil Harvey
+jitsi-meet-electron	Desktop application for Jitsi Meet built with Electron.
+joplin	Privacy-focused note taking app with sync capabilities for Windows, macOS, Linux, Android and iOS.
+json-log-viewer	Interactive TUI for browsing, filtering, and inspecting structured JSON logs.
+jtk	Command-line interface for Jira Cloud issues, sprints, boards, and dashboards.
+jump	Frecency-based directory jumper with fuzzy matching for Bash, Zsh, and Fish.
+jupyterlab-desktop	JupyterLab desktop application, based on Electron
+k6	Modern load testing tool for engineering teams.
+k8sgpt	Kubernetes cluster diagnostic and triage scanner CLI.
+k9s	K9s is a terminal based UI to interact with your Kubernetes clusters.
+kafkactl	Feature-rich CLI for managing Apache Kafka topics, consumer groups, and ACLs.
+kando	Cross-platform pie menu launcher for fast desktop actions.
+kanri	Modern offline-first Kanban board desktop application.
+keymapper	A cross-platform context-aware key remapper.
+komi-store	Open-source app store for discovering and installing GitHub, Codeberg, and Forgejo releases.
+koncentro	Qt 6 focus app combining a Pomodoro timer, tasks, and website blocking.
+konvert	Offline multi-format file converter and optimizer for Linux file managers.
+koodo-reader	A modern ebook manager and reader with sync and backup capacities for Windows, macOS, Linux, Android, iOS and Web
+koreader	KOReader is a document viewer for E Ink devices. 
+kotatsu-desktop	Desktop manga reader port of Kotatsu-Redo built with Kotlin and Compose Multiplatform.
+kpt	Package-centric toolchain CLI for customising and applying Kubernetes configurations.
+kse	GUI app to manage SSL certificates and keys.
+ksnip	Cross-platform screenshot and annotation tool.
+ktea	Interactive TUI client for inspecting and managing Apache Kafka clusters.
+kubecolor	Drop-in kubectl wrapper that colourises Kubernetes command output.
+kubescape	Open-source Kubernetes security platform for risk analysis and compliance.
+kubeterm	Graphical desktop management client for Kubernetes clusters.
+labelprinter-vc500w	Command-line driver for Brother VC-500W label printers
+lact	Linux GPU Configuration And Monitoring Tool
+lap	Offline-first desktop photo manager built for large local image libraries.
+lazyjournal	Terminal user interface for viewing logs from system and containers with support for log highlighting and several filtering modes.
+lazymake	Interactive TUI for browsing, previewing, and running Makefile targets.
+lefthook	Fast and powerful polyglot Git hooks manager.
+legcord	Custom Discord client designed to enhance performance, privacy, and themes.
+lektra	High-performance document and image viewer that prioritizes screen space and control.
+lettura	Clean open-source desktop RSS reader built with Tauri.
+libation	A free, open source audible library manager. Decrypt, backup, organize, and search your audible library
+lightning	Matrix client with a Qt Quick interface, built on the Matrix Rust SDK.
+limoji	Turning your favorite emojis into the world of ASCII.
+limusic	Native desktop YouTube Music client built with Rust, Tauri, and libmpv.
+linux-assistant	A daily linux helper with powerful integrated search, routines checks and administrative tasks.
+linwood-butterfly	Open-source cross-platform vector note-taking and drawing application.
+litefin	An open-source Jellyfin and Emby client for browsing and playing media.
+litestream	Streaming SQLite backup and replication CLI targeting S3-compatible storage.
+lla	High-performance modern ls replacement with tree, table, and plugin views.
+localsend	An open source cross-platform alternative to AirDrop
+localsr	Offline AI image and video upscaling, denoising, and restoration desktop app.
+logcli	Official command-line client for querying and tailing Grafana Loki logs.
+lookout	A native GNOME client for mail, calendars, contacts, and tasks.
+lorenz	Drag a file and pick a radial wheel to convert, edit or act on it, all locally.
+lotion	Unofficial Notion desktop client for Linux.
+lrcget	Desktop utility for mass-downloading synced LRC lyrics for offline music.
+lsd	The next gen 'ls' command.
+ludo	A minimalist frontend for emulators.
+lutris	Open Gaming Platform.
+mailspring	Boost your productivity and send better email with the best mail client.
+mango-disk	Safety-first desktop disk space analyser and cleaner.
+manuskript	A open-source tool for writers
+mark-flowy	High-performance local-first desktop Markdown editor.
+markpad	Clean lightweight desktop Markdown notepad.
+markra	Desktop Markdown editor and live preview studio.
+marktext	A simple and elegant markdown editor
+mattermost-desktop	Open Source platform for developer collaboration.
+mdfried	Terminal Markdown viewer rendering inline graphics and scalable headings.
+mdsilo	Local knowledge management desktop app for reading and notes.
+mdview	A command line utility to format markdown and launch the resulting HTML file in the default web browser.
+mergerfs	A featureful union filesystem.
+meta-clean	A free and open-source desktop app that removes metadata from files entirely offline.
+midori	Lightweight privacy-focused Gecko desktop web browser.
+migrate	Database schema migrations CLI supporting PostgreSQL, MySQL, SQLite, and more.
+miller	Like awk, sed, cut, join, and sort for CSV, TSV, and JSON data.
+min	A fast, minimal browser.
+mindwtr	A free and open-source task manager based on the Getting Things Done methodology.
+miniflux	Minimalist and opinionated self-hosted RSS and Atom feed reader.
+minigalaxy	A simple GOG client for Linux.
+minikube	minikube quickly sets up a local Kubernetes cluster on macOS, Linux, and Windows.
+misterdownloadmanager	Open-source download manager written in Rust, with browser extensions and a CLI.
+mitos	Modal terminal text editor with built-in Tree-sitter and LSP support.
+mockoon	Desktop GUI for designing and running local mock REST and GraphQL APIs.
+modrinth-app	Open-source Minecraft launcher and modpack manager.
+mongodb-compass	Interactive graphical user interface for querying, aggregating, and analysing MongoDB data.
+mongodb-mongosh	Official interactive JavaScript and Node.js shell for MongoDB.
+moosync	Extensible open-source desktop music player for local and streaming libraries.
+mornye	Desktop music player for personal local audio libraries.
+motrix	A full-featured download manager.
+mpdevil	A simple music browser for MPD.
+mpris-miniplayer	A compact GTK4/libadwaita controller for MPRIS-compatible Linux media players.
+mqttui	Fast Rust TUI and CLI for subscribing to and publishing MQTT broker topics.
+mqttx	A Powerful and All-in-One MQTT 5.0 client toolbox for Desktop, CLI and WebSocket.
+ms-365-electron	An Unofficial Microsoft Office 365 Desktop Client made with Electron.
+mucommander	a lightweight, cross-platform file manager
+mullvad-vpn	VPN Service based in Sweden that does not collect user data.
+multi-gitter	Run scripted updates and open pull requests across multiple Git repositories at once.
+museeks	A simple, clean and cross-platform music player
+musicat	Sleek Tauri local desktop music player with waveform scrubbing and tag editing.
+musicplayerplus	Music server, player, and services management system.
+musikcube	A terminal-based music player and library.
+musly	Flutter desktop music streaming client for Subsonic-compatible servers.
+mypass	A secure password manager that can be used conveniently from the command line.
+namida	Feature-rich desktop music and video player with lyrics and library tools.
+naps2	Simple and powerful document scanning application
+natscli	Official command-line interface for NATS messaging and JetStream streams.
+navidrome	Your personal streaming service
+nectarlink	Notifications, messages, calls, clipboard, files, and screen mirroring between Android and Linux.
+nekoray	Qt based cross-platform GUI proxy configuration manager (backend: v2ray / sing-box)
+nemo-mediainfo-tab	View media information from the properties tab
+neo-htop	💪🏻 system monitoring on steroids 
+neoregex	A cross-platform app to create and validate regular expressions.
+net.downloadhelper.coapp	Companion application for Video DownloadHelper browser add-on.
+netbird	WireGuard-based Zero Trust mesh networking and peer-to-peer VPN.
+netpad	Cross-platform C# editor and interactive .NET playground.
+netron	Visualiser for neural network, deep learning, and machine learning models.
+netwatch	Real-time terminal network diagnostics for connections, processes, latency, and packets.
+nexis	Cross-platform system optimizer for Linux & macOS. Successor to Stacer, rebuilt on Qt 6/C++17.
+nextpad-plus-plus	A native GTK4 port of Notepad++ for Linux.
+nfpm	nFPM is Not FPM - a simple deb, rpm, apk, ipk, and arch linux packager written in Go
+nicebucket	A fast, private, open-source S3 GUI.
+nimbalyst	Open-source visual desktop workspace for coding agents and Markdown specs.
+notable	The Markdown-based note-taking app that doesn't suck.
+note-gen	Local-first Markdown note-taking desktop application.
+nuclear	Streaming music player that finds free music for you.
+numbat	A statically typed programming language for scientific computations with first class support for physical dimensions and units
+oasdiff	OpenAPI specification diff and breaking-change detection CLI.
+obrol	Native GTK3 WhatsApp desktop client powered by whatsmeow.
+obs-cli	OBS-cli is a command-line remote control for OBS.
+obsidian	A powerful knowledge base on top of a local folder of plain text Markdown files.
+oculante	A fast and simple image viewer / editor for many operating systems
+omnidiff	Fast structural diff CLI for comparing files and structured data.
+onefetch	A command-line Git information tool written in Rust that displays project information and code statistics for a local Git repository directly to your terminal working entirely offline.
+onlyoffice-desktopeditors	Free desktop office suite for document editing and collaboration.
+open-pencil	Open-source desktop vector and UI design editor.
+open-science	Desktop research workbench for reading and organising scientific papers.
+open-video-downloader	Cross-platform desktop graphical interface for yt-dlp.
+openaudible	A cross-platform desktop application for downloading and managing your Audible audiobooks.
+openbao	Open-source community-driven fork of HashiCorp Vault for secret management.
+openboardview	A viewer for electronic board files with annotations and search.
+opencode	The open source coding agent.
+opencomic	Cross-platform desktop comic, manga, EPUB, and PDF reader.
+opendeck	Linux desktop controller software for Elgato Stream Deck and stream controllers.
+openknowledge	Local Markdown desktop knowledge base and wiki.
+openpets	Local-first desktop companion platform with animated pets and plugin SDK.
+openspot	Free open-source desktop music streaming player.
+opentabletdriver	Open source, cross-platform, user-mode tablet driver
+os-agent	This is the OS Agent for Home Assistant. It is used for Home Assistant OS and Home Assistant Supervised installation types and it allows the Home Assistant Supervisor to communicate with the host oper
+osquery	SQL-powered operating system instrumentation, monitoring, and analytics framework.
+ov	ov is a feature rich terminal pager.
+oxipng	Multithreaded lossless PNG image optimiser written in Rust.
+oxker	Lightweight Rust TUI for viewing and managing Docker containers and logs.
+p3x-onenote	A Linux compatible version of OneNote.
+paisa	Desktop personal finance dashboard built on plain-text Ledger accounting.
+pandoc	A universal document converter.
+paperling	Distraction-free desktop Markdown editor built with Tauri.
+paseo	Orchestrate multiple coding agents from desktop and mobile.
+pastel	Command-line tool to generate, analyse, convert, and manipulate colours.
+pay-respects	Fast Rust command-correction and command-not-found helper for the shell.
+pdfcraft	Read, comment, fill and sign, organize, combine, split, redact and protect PDFs in a fast native app.
+pdfsam-basic	PDFsam (PDF Split And Merge) Basic is a free and open source, multi-platform software designed to extract pages, split, merge, mix and rotate PDF files.
+pdfsam-visual	PDFsam Visual is a powerful tool to visually combine PDF files, rearrange pages, compress, extract or delete pages, split, merge, rotate, encrypt, decrypt, repair, resize pages, extract text, convert 
+peazip	PeaZip is a free file archiver utility and extractor.
+pencil	Open-source GUI prototyping and diagramming tool.
+per-mark	A Markdown app to read and review what your AI agents write
+pet	A Simple Command-line Snippet Manager
+pgcenter	Top-like terminal monitor and CLI for real-time PostgreSQL troubleshooting.
+pgschema	Declarative PostgreSQL schema diff and migration CLI.
+photocraft	Open-source layer-based photo and PSD editor with GPU compositing.
+picgo	Desktop utility for uploading images to cloud storage and copying links.
+picocrypt-ng	A very small, very simple, yet very secure encryption tool.
+pixieditor	Universal 2D Graphics Editor
+plakar	Modern encrypted, deduplicated, snapshot-based backup CLI in Go.
+plasticity	NURBS 3D modelling desktop application designed for concept artists.
+plow	A high-performance HTTP benchmarking tool with real-time web UI and terminal displaying
+pokerth	Open-source Texas Hold'em poker desktop game written in C++ and Qt.
+pomatez	A pomodoro timer
+pomodorolm	A simple yet powerful focus and pomodoro timer (formerly Pomodorolm).
+pomotroid	Simple and visually pleasing desktop Pomodoro timer.
+pororoca	Cross-platform desktop API testing client supporting HTTP/2 and HTTP/3.
+portmaster	Portmaster is a free and open-source application that puts you back in charge over all your computer's network connections.
+powershell	Cross-platform automation and configuration tool/framework and optimized for dealing with structured data.
+prism	Open-source multi-connection desktop download manager.
+privacy-notes	End-to-end encrypted notes, tasks, files, passwords and journal
+protonmail-bridge	Proton Mail Bridge adds end-to-end encryption to popular email apps, including Outlook, Thunderbird, and Apple Mail.
+pscale	Official CLI for PlanetScale database branching, deploy requests, and shell access.
+pulsar	A Community-led Hyper-Hackable Text Editor
+pulse-sms	A desktop client for Pulse SMS
+q	Compact DNS diagnostic CLI supporting UDP, TCP, DoT, DoH, DoQ, and DNSSEC.
+qrcp	Transfer files over local Wi-Fi from the terminal by scanning a QR code.
+quarto	Quarto - an open-source scientific and technical publishing system built on Pandoc
+quickgui	A Flutter frontend for Quickemu.
+r-clone-manager	A cross-platform GUI for managing rclone remotes.
+r-quick-share	Rust implementation of NearbyShare/QuickShare from Android for Linux and macOS.
+r2modman	Simple and easy-to-use mod manager for games using Thunderstore.
+rabbitmqadmin	Official Rust CLI for managing RabbitMQ queues, exchanges, and vhosts over HTTP.
+rage	Modern Rust implementation of the age file-encryption CLI specification.
+railwayapp	Official command-line interface for deploying and managing Railway services.
+raindrop.io	All-in-one bookmark manager desktop application.
+rambox	Workspace simplifier.
+rapid-raw	A beautiful, non-destructive, and GPU-accelerated RAW image editor built with performance in mind.
+rat-commander	Dual-pane TUI file manager inspired by Midnight Commander.
+rclone	Syncs your files to cloud storage.
+rclone-ui	The cross-platform desktop GUI for rclone & S3.
+read-any	Cross-platform e-book reader with library management and full-text search.
+readest	Readest is an open-source ebook reader designed for immersive and deep reading experiences.
+redisinsight	Official graphical interface for visualising and optimising Redis databases.
+reflect	Open-source local-first Markdown notebook desktop application.
+reqable	Desktop HTTP/HTTPS traffic capture proxy and API testing workbench.
+rescuezilla	Easy-to-use disk imaging and backup GUI compatible with Clonezilla.
+revdiff	Terminal UI for reviewing Git diffs and files with inline review comments.
+rigtop	System monitor for workstations, laptops and NAS with a terminal UI and a native GUI.
+rioterm	Hardware-accelerated GPU terminal emulator written in Rust.
+ripgrep	ripgrep recursively searches directories for a regex pattern while respecting your gitignore
+rocketchat	Official Desktop Client for Rocket.Chat.
+rpi-imager	Raspberry Pi Imaging Utility.
+rtop	Real-time Linux system monitor and process manager written in Rust.
+rubick	Open-source desktop plugin toolbox and launcher for developer utilities.
+rustconn	A modern connection manager for SSH, RDP, VNC, SPICE, and other remote connection protocols.
+rustdesk	Open source virtual / remote desktop infrastructure for everyone!
+rustnet-monitor	Real-time Rust terminal network monitor TUI with per-connection bandwidth and DPI.
+rustplayer	Rust desktop local audio and internet radio player.
+sad	Interactive batch search-and-replace CLI pairing regex edits with live diff previews.
+safeeyes	Protects your eyes from strain with configurable break reminders.
+scaleway-cli	Official command-line interface for managing Scaleway cloud resources.
+sendworm	Cross-platform desktop app to share files using Magic Wormhole.
+serial-studio-pro	Open-source telemetry dashboard GUI for UART, BLE, MQTT, and Modbus.
+sesh	Smart tmux session manager integrating zoxide directories and Git worktrees.
+session-desktop	Session is an end-to-end encrypted messenger that minimises sensitive metadata.
+sigma-file-manager	Modern open-source desktop file manager with smart workspaces.
+simplenote	The simplest way to keep notes.
+simplex	Private messenger with no user identifiers, end-to-end encrypted chats, calls and file transfers.
+siyuan	A privacy-first, self-hosted, fully open source personal knowledge management software, written in typescript and golang.
+skeema	Declarative schema management and migration CLI for MySQL and MariaDB.
+skim	General-purpose interactive fuzzy finder written in Rust.
+skrin	Open-source local media library and video player (formerly Kinema).
+slackdump	Save or export your private and public Slack messages, threads, files, and users locally without admin privileges.
+sleek	Todo manager based on the todo.txt syntax for Linux, free and open-source (FOSS).
+slomore	A custom pager that outputs lines with a delay, allowing control over pacing.
+smplayer	Feature-rich Qt video player frontend for mpv and MPlayer.
+sniffnet	Application to comfortably monitor your network traffic.
+snitch	Interactive TUI and clean CLI alternative to ss and netstat for inspecting sockets.
+sokuji	Real-time two-way speech translation desktop app for bilingual meetings.
+solo-md	Local-first desktop Markdown editor.
+sops	Simple and flexible editor for encrypted configuration files.
+spotube	An Open Source Spotify Client for every platform
+sq	Unified CLI to inspect, query, diff, and convert SQL databases, CSV, JSON, and Excel.
+sqlectron	Simple and lightweight cross-platform desktop SQL client.
+sshpilot	User-friendly, cross-platform SSH connection manager
+standard-notes	Standard Notes is an end-to-end encrypted note-taking app for digitalists and professionals. Capture your notes, files, and life’s work all in one secure place.
+starcal3	A full-featured international calendar written in Python.
+starling-office	Lightweight open-source desktop office suite.
+steam-art-manager	Manage and customize Steam library artwork
+steam-rom-manager	Adds non-Steam games and ROMs with artwork directly into Steam.
+steampipe	Zero-ETL, infinite possibilities. Live query APIs, code & more with SQL. No DB required.
+step-cli	Zero trust swiss army knife for X.509 certificates, OAuth, OIDC, and JWTs.
+stgit	Manage mutable patch stacks cleanly on top of Git commits.
+stirling-pdf	Locally-hosted web application that allows you to perform various operations on PDF files
+stream-gui-rs	A native desktop application for browsing Twitch and watching live streams through Streamlink.
+stretchly	Cross-platform break time reminder application for healthy work habits.
+stripe	Official command-line tool to build, test, and manage Stripe integrations.
+sttr	Interactive CLI for string encoding, hashing, case conversion, and JSON or YAML formatting.
+sunshine	Sunshine is a Gamestream host for Moonlight.
+supabase	Official CLI for local Supabase development, migrations, and edge functions.
+superproductivity	An advanced todo list app with timeboxing and time tracking capabilities that supports importing tasks from your calendar, Jira, GitHub and others
+suwayomi-server	A free and open source manga reader server that runs extensions built for Tachiyomi.
+svu	Semantic Version Utility CLI for computing the next SemVer tag from Git commits.
+syft	CLI tool and library for generating a Software Bill of Materials from container images and filesystems.
+sylvakru	Cross-platform desktop music player for local and self-hosted libraries.
+system-monitoring-center	Multi-featured system monitor.
+systemctl-tui	Fast Rust TUI for inspecting systemd services, unit files, and journal logs.
+systemd-manager-tui	A program for managing systemd services through a TUI (Terminal User Interfaces).
+t3code	Open-source desktop GUI for coding agents.
+tabby-terminal	A terminal for the modern age
+tabiew	Fast Rust TUI for viewing and SQL-querying CSV, Parquet, JSON, Excel, and SQLite files.
+tabularis	Open-source desktop SQL workspace with built-in database drivers.
+tagspaces	Offline-first file manager, note organiser, and personal knowledge manager.
+tailcat	Like netcat, but over Tailscale's data plane, without Tailscale's control plane.
+tapmap	Watch your computer connect across the internet in real time. Discover the world behind your apps.
+task	Task runner and build tool that aims to be simpler than GNU Make.
+taskmonitor	Task manager for Linux with processes, performance graphs, services, startup apps and users.
+tbls	CI-friendly CLI that documents relational database schemas as Markdown and ER diagrams.
+tcping	Focused TCP ping CLI for checking port reachability and RTT latency statistics.
+teams-for-linux	unofficial Microsoft Teams for LInux
+teip	Masking tape to help commands "do one thing well"
+telegram-drive	Desktop cloud storage client backed by Telegram.
+television	A cross-platform, fast and extensible general purpose fuzzy finder TUI.
+tenv	Version manager CLI for OpenTofu, Terraform, Terragrunt, and Atmos.
+termide	Single-binary terminal workspace combining an LSP code editor, file manager, and Git client.
+termix	Open-source self-hosted all-in-one server management platform.
+termscp	Feature-rich TUI file transfer client supporting SFTP, SCP, FTP, S3, SMB, and WebDAV.
+terramate	Stack orchestration and code generation CLI for Terraform and OpenTofu.
+tesseract-matrix	Matrix client built on the Matrix Rust SDK.
+textus	Desktop integrated writing environment for long-form documents.
+thorium-browser	Faster Chromium browser.
+tidal-hifi	Web version of listen.tidal.com running in Wlectron with hifi support thanks to widevine.
+tidgi	Privacy-focused TiddlyWiki desktop app with automatic Git backup.
+tidy-viewer	Fast Rust CLI CSV pretty-printer with column alignment and type-aware colouring.
+tinygo	A Go Compiler For Small Places.
+tlrc	A tldr client written in Rust with interactive mode and shell completions.
+toe-rings	A lightweight desktop system monitor inspired by Conky Seamod.
+topgrade	Upgrade all the things
+treesheets	Free-form hierarchical spreadsheet, outliner, and note organiser.
+tribler	An encrypted torrent client.
+trilium	Trilium Notes is a hierarchical note taking application with focus on building large personal knowledge bases.
+trivy	A simple and comprehensive vulnerability/misconfiguration/secret scanner for containers and other artifacts.
+tura-gui	An open-source, local-first AI coding agent that works with existing AI subscriptions and coding tools.
+turbojedi	Turbo Vision viewer of the systemd journal
+tusk	YAML-configured CLI task runner supporting typed flags and subcommands.
+tux-manager	Linux system monitor inspired by Windows Task Manager
+tuxguitar	Multitrack guitar tablature editor and player.
+twintaillauncher	Multi-platform Linux desktop game launcher.
+ulauncher	Application launcher for Linux.
+uniclipboard	Privacy-first, end-to-end encrypted clipboard sync across your devices.
+uskmaker	AI-powered UltraStar Deluxe & YARG karaoke package generator.
+vacuumtube	Desktop YouTube Leanback TV client with gamepad navigation and SponsorBlock.
+vector	High-performance observability data pipeline for logs and metrics.
+veracrypt	VeraCrypt is a free and open-source utility for on-the-fly encryption (OTFE).
+veracrypt-console	VeraCrypt is a free and open-source utility for on-the-fly encryption (OTFE).
+vesktop	Vesktop is a customizable and privacy friendly Discord desktop app!
+vfox	The Multiple SDK Version Manager.
+vibe	Transcribe audio and video offline using Whisper models.
+vidbee	Open-source desktop video and audio downloader supporting over 1,000 sites.
+vieb	Vim-inspired keyboard-driven Electron desktop browser with container tabs.
+vivid	Themeable LS_COLORS generator with a comprehensive file-type database.
+voiden	Offline Markdown-based desktop workbench for designing and testing APIs.
+voxtype	Voice-to-text for Linux (Whisper, Parakeet)
+vynody	Cross-platform local music player with synced lyrics and audio tag editor.
+wasistlos	An unofficial WhatsApp desktop application for Linux.
+watchexec-cli	Executes commands automatically in response to file modifications.
+waveterm	Open-source terminal integrating file previews, web browsing, and AI.
+we-md	Desktop Markdown typesetting and publishing editor.
+wealthfolio	Wealthfolio App is a Beautiful and Boring Investment Tracker, with Local Data Storage. No Subscriptions, No Cloud.
+webcord	Privacy-focused Discord and Spacebar desktop client.
+weylus	Turn your tablet or smart phone into a graphic tablet/touch screen for your computer.
+whalebird	A Mastodon, Pleroma, and Misskey client for desktop application.
+windscribe	VPN desktop application
+winegui	A user-friendly WINE manager
+witr	Process inspector that explains why a process is running on Linux.
+wordcraft	Open-source native word processor with DOCX, ODT, RTF, Markdown, and PDF export support.
+workflowy	Minimalist infinite nested list outliner for notes and projects.
+wtp	Fast CLI for creating, switching, and cleaning up Git worktrees.
+xcaddy	Official build tool for compiling custom Caddy server binaries with modules.
+xdm-app	A download accelerator and video downloader with browser integration and resumable transfers.
+xerahs	Cross-platform Linux screenshot and screen-capture desktop app by ShareX.
+xpipe	Your entire server infrastructure at your fingertips
+xplorer	Customisable modern cross-platform desktop file manager.
+yaak	Fast offline-first desktop API client for REST, GraphQL, WebSockets, and gRPC.
+yank.note	Extensible local Markdown editor with embedded diagrams and mind maps.
+yarle-evernote-to-md	Desktop converter from Evernote ENEX exports to Markdown.
+yazi	💥 Blazing fast terminal file manager written in Rust, based on async I/O.
+youtube-music	Open-source, cross-platform YouTube Music desktop app (formerly YouTube Music) with built-in plugins.
+youtube-music-desktop-app	Dedicated desktop client for YouTube Music with MPRIS media controls.
+ytdownloader	A modern GUI App for downloading Videos and Audios from hundreds of sites
+ytm-rs	Fast lightweight native desktop client for YouTube Music.
+ytsage	Modern YouTube downloader with a PySide6 interface built on yt-dlp.
+zapfast	A lightweight, native WhatsApp client written in Rust.
+zapzap	A WhatsApp desktop application with multi-account support and Linux integration.
+zenith	Sort of like 'top' or 'htop' but with zoom-able charts.
+zettlr	A Markdown Editor for the 21st century.
+zoxide	Smarter cd command inspired by z and autojump, written in Rust.
