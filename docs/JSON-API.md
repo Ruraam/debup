@@ -93,12 +93,16 @@ reports `applied:false`, `dry_run:true` and the requested `value`.
   "compatible": true,
   "size_bytes": 506000,          // asset size when the source exposes it
   "state": "installed",          // available | installed | update_available | incompatible
-  "protected": false,            // Essential/Protected in dpkg status
+  "protected": false,            // Essential/Protected in dpkg status; null when the status database is unavailable
   "actions": ["remove"],         // install | update | remove
   "limitations": []
 }
 ```
 
+- `protected` is a boolean when the dpkg status database was read,
+  and `null` when it was missing, unreadable or empty. Consumers must
+  treat `null` as unknown, never as unprotected. Remove plans and the
+  text remove command refuse to run in that case.
 - `state` is computed against the **installed dpkg version of that
   name**: newer available → `update_available` with action `update`
   (also for `protected` packages — upgrading is allowed, removing is

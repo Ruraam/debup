@@ -112,6 +112,7 @@ done
 version_of() {
     case "$1" in
         bash) printf '5.2.37-2+b10\n' ;;
+        apt) printf '2.0.0\n' ;;
         fastfetch) printf '2.40.4+dfsg-1\n' ;;
         termscp) printf '1.2.3-1\n' ;;
         debup) printf '4.2.3\n' ;;
@@ -302,7 +303,7 @@ run_cli() {
         FAKE_403_REPO="${FAKE_403_REPO:-}" GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
         FAKE_APT_PURGE_REMOVALS="${FAKE_APT_PURGE_REMOVALS:-}" APT_PURGED_LOG="${APT_PURGED_LOG:-}" \
         FAKE_APT_ORPHAN_MARKER="${FAKE_APT_ORPHAN_MARKER:-}" FAKE_APT_SIMULATE_FAIL="${FAKE_APT_SIMULATE_FAIL:-}" \
-        FAKE_APT_FAIL="${FAKE_APT_FAIL:-}" \
+        FAKE_APT_FAIL="${FAKE_APT_FAIL:-}" ROOTFS="${ROOTFS:-}" DEBUP_TEST_MODE="${DEBUP_TEST_MODE:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" < "$stdin_file"
     CLI_RC=$?
     set -e
@@ -464,6 +465,71 @@ for bad_repo in '../evil' 'owner/../evil' 'owner/repo/extra' $'owner/repo\x01'; 
 done
 [[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "invalid JSON target reached APT"
 [[ "$(count_lines "$CURL_LOG")" == "$curl_before" ]] || fail "invalid JSON repository reached the network"
+
+# --- protected set: fail closed, test-only ROOTFS, stanza reset, denylist --------
+mkdir -p "$TEST_DIR/rootfs/var/lib/dpkg" "$TEST_DIR/emptyroot/var/lib/dpkg"
+fake_status="$TEST_DIR/rootfs/var/lib/dpkg/status"
+printf 'Package: termscp\nEssential: yes\n' > "$fake_status"
+ROOTFS="$TEST_DIR/rootfs"
+DEBUP_TEST_MODE=1
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_json --json remove termscp
+[[ "$JSON_RC" -eq 1 ]] || fail "protected fake target exit code $JSON_RC"
+jq_assert '.plan == null and .errors[0].code == "protected_package"' "protected fake target envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "protected fake target reached APT"
+
+# ROOTFS is only honoured in explicit test mode.
+DEBUP_TEST_MODE=""
+run_json --json remove termscp
+[[ "$JSON_RC" -eq 0 ]] || fail "ROOTFS without test mode changed the result"
+jq_assert '.plan.action == "remove"' "remove plan with ROOTFS ignored"
+
+# Missing or empty dpkg status is an explicit failure, never an empty set.
+ROOTFS="$TEST_DIR/emptyroot"
+DEBUP_TEST_MODE=1
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_json --json remove termscp
+[[ "$JSON_RC" -eq 1 ]] || fail "missing dpkg status exit code $JSON_RC"
+jq_assert '.plan == null and .errors[0].code == "protected_set_unavailable"' "missing dpkg status envelope"
+: > "$TEST_DIR/emptyroot/var/lib/dpkg/status"
+run_json --json remove termscp
+[[ "$JSON_RC" -eq 1 ]] || fail "empty dpkg status exit code $JSON_RC"
+jq_assert '.plan == null and .errors[0].code == "protected_set_unavailable"' "empty dpkg status envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "unavailable protected set reached APT"
+run_text /dev/null remove --yes termscp
+[[ "$TEXT_RC" -ne 0 ]] || fail "text remove accepted an unavailable protected set"
+grep -q 'dpkg status' "$ERR_FILE" || fail "text remove did not explain the unavailable protected set"
+
+# A field after a blank line belongs to no earlier stanza.
+printf 'Package: termscp\nEssential: no\n\nDescription: orphan field\nEssential: yes\n' > "$fake_status"
+ROOTFS="$TEST_DIR/rootfs"
+run_json --json remove termscp
+[[ "$JSON_RC" -eq 0 ]] || fail "stanza reset exit code $JSON_RC"
+jq_assert '.plan.action == "remove"' "stanza reset should not protect termscp"
+
+# Explicit denylist applies to the target and to transitive victims.
+ROOTFS=""
+DEBUP_TEST_MODE=""
+run_json --json remove apt
+[[ "$JSON_RC" -eq 1 ]] || fail "denylisted target exit code $JSON_RC"
+jq_assert '(.errors[0].code == "protected_package") and (.errors[0].message | contains("apt"))' "denylisted target envelope"
+FAKE_APT_PURGE_REMOVALS="termscp systemd"
+run_json --json remove termscp
+[[ "$JSON_RC" -eq 1 ]] || fail "denylisted victim exit code $JSON_RC"
+jq_assert '(.errors[0].code == "protected_package") and (.errors[0].message | contains("systemd"))' "denylisted victim envelope"
+FAKE_APT_PURGE_REMOVALS=""
+
+# Search/list never claim protected:false when the set could not be loaded.
+ROOTFS="$TEST_DIR/emptyroot"
+DEBUP_TEST_MODE=1
+run_json --json search fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "search with unavailable protected set exit code $JSON_RC"
+jq_assert '([.results[].protected] | length > 0) and ([.results[].protected] | all(. == null))' "search protected must be null"
+run_json --json list
+[[ "$JSON_RC" -eq 0 ]] || fail "list with unavailable protected set exit code $JSON_RC"
+jq_assert '(.packages | length > 0) and ([.packages[].protected] | all(. == null))' "list protected must be null"
+ROOTFS=""
+DEBUP_TEST_MODE=""
 
 # --- transaction plan/apply: source-switch install ----------------------------------
 run_json --json install fastfetch-cli/fastfetch

@@ -1588,21 +1588,34 @@ debup_stats() {
 }
 
 debup_json_load_protected() {
+    [[ "${DEBUP_PROTECTED_LOAD_FAILED:-0}" == "1" ]] && return 1
     [[ -v DEBUP_PROTECTED_LOADED ]] && return 0
-    DEBUP_PROTECTED_LOADED=1
     DEBUP_PROTECTED=()
-    local status_file="${ROOTFS:-}/var/lib/dpkg/status"
-    [ -f "$status_file" ] || status_file="/var/lib/dpkg/status"
-    [ -r "$status_file" ] || return 0
+    local status_file="/var/lib/dpkg/status"
+    if [[ -n "${ROOTFS:-}" && "${DEBUP_TEST_MODE:-}" == "1" ]]; then
+        status_file="${ROOTFS}/var/lib/dpkg/status"
+    fi
+    if [[ ! -f "$status_file" || ! -r "$status_file" || ! -s "$status_file" ]]; then
+        DEBUP_PROTECTED_LOAD_FAILED=1
+        return 1
+    fi
     local pkg=""
     while IFS= read -r line; do
         case "$line" in
             Package:\ *) pkg="${line#Package: }" ;;
+            "") pkg="" ;;
             Essential:\ yes|Protected:\ yes)
                 [[ -n "$pkg" ]] && DEBUP_PROTECTED["$pkg"]=1
                 ;;
         esac
     done < "$status_file"
+    # Packages Debup must never remove even when dpkg does not flag them.
+    local denied=""
+    for denied in apt dpkg debup systemd sysvinit-core; do
+        DEBUP_PROTECTED["$denied"]=1
+    done
+    DEBUP_PROTECTED_LOADED=1
+    return 0
 }
 
 debup_json_installed_version() {
@@ -1644,10 +1657,15 @@ debup_json_state_actions() {
 debup_json_emit() {
     SEARCH_EMITTED=$(( ${SEARCH_EMITTED:-0} + 1 ))
     local entry_json=""
+    local protected_arg="false"
+    case "${11}" in
+        true|false) protected_arg="${11}" ;;
+        *) protected_arg="null" ;;
+    esac
     entry_json="$(jq -cn --arg name "$1" --arg description "$2" --arg source "$3" --arg repo "$4" \
         --arg version_available "$5" --arg version_installed "$6" --arg architecture "$7" \
         --argjson compatible "$(json_bool "$8")" --argjson size_bytes "$(json_number_or_null "$9")" \
-        --arg state "${10}" --argjson protected "$(json_bool "${11}")" \
+        --arg state "${10}" --argjson protected "$protected_arg" \
         --argjson actions "${12}" --argjson limitations "${13}" \
         '{name: $name, description: $description, source: $source,
           repo: (if $repo == "" then null else $repo end),
@@ -1713,8 +1731,9 @@ debup_search_json() {
     : > "$DEBUP_JSON_RESULTS_FILE"
     : > "$DEBUP_JSON_ERRORS_FILE"
     local complete=true
+    local protected_available=true
     SEARCH_EMITTED=0
-    debup_json_load_protected
+    debup_json_load_protected || protected_available=false
     debup_search_stream_event "apt"
     local system_arch=""
     system_arch="$(dpkg --print-architecture 2>/dev/null)"
@@ -1810,8 +1829,13 @@ debup_search_json() {
                     local avail="${apt_versions[$apt_name]:-}"
                     local inst="${apt_installed_map[$apt_name]:-}"
                     local prot=false
-                    [[ -v DEBUP_PROTECTED["$apt_name"] ]] && prot=true
-                    debup_json_state_actions "$inst" "$avail" "$prot"
+                    if [[ "$protected_available" == "true" ]]; then
+                        [[ -v DEBUP_PROTECTED["$apt_name"] ]] && prot=true
+                        debup_json_state_actions "$inst" "$avail" "$prot"
+                    else
+                        debup_json_state_actions "$inst" "$avail" "true"
+                        prot="null"
+                    fi
                     local compat=false
                     [[ -n "$avail" ]] && compat=true
                     local limits='[]'
@@ -1964,8 +1988,13 @@ debup_search_json() {
             local installed_version=""
             installed_version="$(debup_json_installed_version "$cand_name")"
             local prot=false
-            [[ -v DEBUP_PROTECTED["$cand_name"] ]] && prot=true
-            debup_json_state_actions "$installed_version" "$avail_version" "$prot"
+            if [[ "$protected_available" == "true" ]]; then
+                [[ -v DEBUP_PROTECTED["$cand_name"] ]] && prot=true
+                debup_json_state_actions "$installed_version" "$avail_version" "$prot"
+            else
+                debup_json_state_actions "$installed_version" "$avail_version" "true"
+                prot="null"
+            fi
             local limits='[]'
             if [[ "$has_checksum" != "true" ]]; then
                 limits='["publisher_checksum_unavailable"]'
@@ -2127,7 +2156,8 @@ debup_list_json() {
     : > "$DEBUP_JSON_RESULTS_FILE"
     : > "$DEBUP_JSON_ERRORS_FILE"
     local complete=true
-    debup_json_load_protected
+    local protected_available=true
+    debup_json_load_protected || protected_available=false
     local -A pinned_map=()
     local held=""
     while IFS= read -r held; do
@@ -2171,10 +2201,14 @@ debup_list_json() {
             fi
             rm -f -- "$err_file"
             local prot=false
-            [[ -v DEBUP_PROTECTED["$pkg"] ]] && prot=true
+            if [[ "$protected_available" == "true" ]]; then
+                [[ -v DEBUP_PROTECTED["$pkg"] ]] && prot=true
+            else
+                prot="null"
+            fi
             jq -cn --arg package "$pkg" --arg repo "$repo_path" --arg status "$status" \
                 --arg inst "$inst_version" --arg latest "$latest_version" --arg tag "$latest_tag" \
-                --arg state "$state" --argjson protected "$(json_bool "$prot")" --argjson limitations "$limits" \
+                --arg state "$state" --argjson protected "$prot" --argjson limitations "$limits" \
                 '{package: $package, repo: $repo, status: $status,
                   installed_version: (if $inst == "" then null else $inst end),
                   latest_version: (if $latest == "" then null else $latest end),
@@ -2826,7 +2860,11 @@ debup_remove_validate_target() {
         REMOVE_ERROR_CODE="not_installed"
         return 1
     fi
-    debup_json_load_protected
+    if ! debup_json_load_protected; then
+        REMOVE_ERROR="cannot verify essential/protected packages: the dpkg status database is unavailable"
+        REMOVE_ERROR_CODE="protected_set_unavailable"
+        return 1
+    fi
     if [[ -v DEBUP_PROTECTED["$target"] ]]; then
         REMOVE_ERROR="package $target is essential or protected and cannot be removed"
         REMOVE_ERROR_CODE="protected_package"
@@ -3734,6 +3772,9 @@ debup_remove() {
                 ;;
             protected_package)
                 printf "${RED}✖ %b${NC}\n" "$(printf "${MSG_REMOVE_PROTECTED:-Refusing to remove %s: essential or protected package.}" "$PKG")" >&2
+                ;;
+            protected_set_unavailable)
+                printf "${RED}✖ %b${NC}\n" "$(printf "${MSG_REMOVE_PROTECTED_UNAVAILABLE:-Refusing to remove %s: the dpkg status database is unavailable, so protected packages cannot be verified.}" "$PKG")" >&2
                 ;;
             *)
                 printf "${RED}✖ %s${NC}\n" "$REMOVE_ERROR" >&2
