@@ -164,7 +164,7 @@ Install a specific upstream release with `dbp install owner/repository@tag`.
 | `update` | `-v`, no argument | Check for updates |
 | `upgrade` | `-u` | Apply updates |
 | `list` | `-l` | List tracked sources |
-| `remove <package>` | `-r` | Purge and untrack a package |
+| `remove <package>` | `-r` | Purge (simulated and guarded) and untrack a package |
 | `pin <package>` / `unpin <package>` | `-p` / `-n` | Hold or unhold a package |
 | `stats` | `-S` | Show package, cache and API status |
 | `history` | — | Show past transactions |
@@ -181,7 +181,7 @@ Global options are command-specific: `--dry-run` / `-d` previews supported opera
 - GitHub Release downloads are checked against published SHA-256 checksums when supported.
 - A checksum proves consistency with the published checksum file; it does not independently authenticate the publisher.
 - Debian maintainer scripts may execute as root. Inspect unfamiliar packages with `dbp inspect`.
-- debup simulates relevant APT transactions and refuses plans that remove installed packages; `--no-remove` is also used where applicable.
+- debup simulates relevant APT transactions and refuses unsafe plans (unexpected removals, essential/protected packages); `--no-remove` is also used where applicable.
 - Transaction plans are re-verified (staged-file checksum, installed version, fresh APT simulation fingerprint) before applying; stale plans are refused, and abandoned plans can be cancelled or expire after 24 hours.
 - Installed packages are native system packages. **debup does not sandbox applications.**
 

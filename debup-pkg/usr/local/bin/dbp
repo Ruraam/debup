@@ -2772,51 +2772,85 @@ debup_tx_install_json() {
     rm -f -- "$DEBUP_JSON_ERRORS_FILE"
 }
 
+# Shared remove safeguards for the JSON plan and the text command.
+# debup_remove_validate_target sets REMOVE_OLD_VERSION on success, or
+# REMOVE_ERROR/REMOVE_ERROR_CODE on refusal. debup_remove_simulate sets
+# REMOVE_APT_PLAN, REMOVE_REMOVALS, REMOVE_REMOVALS_JSON, REMOVE_REPO and
+# REMOVE_PROTECTED_HITS on success, or REMOVE_ERROR/REMOVE_ERROR_CODE.
+debup_remove_validate_target() {
+    local target="$1"
+    REMOVE_OLD_VERSION=""
+    REMOVE_ERROR=""
+    REMOVE_ERROR_CODE=""
+    REMOVE_OLD_VERSION="$(debup_json_installed_version "$target")"
+    if [[ -z "$REMOVE_OLD_VERSION" ]]; then
+        REMOVE_ERROR="package $target is not installed"
+        REMOVE_ERROR_CODE="not_installed"
+        return 1
+    fi
+    debup_json_load_protected
+    if [[ -v DEBUP_PROTECTED["$target"] ]]; then
+        REMOVE_ERROR="package $target is essential or protected and cannot be removed"
+        REMOVE_ERROR_CODE="protected_package"
+        return 1
+    fi
+    return 0
+}
+
+debup_remove_simulate() {
+    local target="$1"
+    REMOVE_APT_PLAN=""
+    REMOVE_REMOVALS=""
+    REMOVE_REMOVALS_JSON="[]"
+    REMOVE_REPO=""
+    REMOVE_PROTECTED_HITS=""
+    REMOVE_ERROR=""
+    REMOVE_ERROR_CODE=""
+    if ! REMOVE_APT_PLAN="$($ELEVATE env LC_ALL=C apt-get --simulate purge -y --auto-remove "$target" 2>&1)"; then
+        REMOVE_ERROR="APT could not resolve the requested removal"
+        REMOVE_ERROR_CODE="simulation_failed"
+        return 1
+    fi
+    REMOVE_REMOVALS="$(printf '%s\n' "$REMOVE_APT_PLAN" | awk '$1 == "Remv" || $1 == "Purg" { n = $2; sub(/:.*/, "", n); print n }')"
+    REMOVE_REMOVALS_JSON="$(printf '%s\n' "$REMOVE_REMOVALS" | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+    REMOVE_PROTECTED_HITS="$(while IFS= read -r victim; do
+        [[ -n "$victim" && -v DEBUP_PROTECTED["$victim"] ]] && printf '%s\n' "$victim"
+    done <<< "$REMOVE_REMOVALS")"
+    if [[ -n "$REMOVE_PROTECTED_HITS" ]]; then
+        REMOVE_ERROR="removing $target would also remove protected package(s): $(printf '%s' "$REMOVE_PROTECTED_HITS" | paste -sd ', ' -)"
+        REMOVE_ERROR_CODE="protected_package"
+        return 1
+    fi
+    if [[ -f "$SOURCES_FILE" ]]; then
+        REMOVE_REPO="$(awk -F'|' -v package="$target" '$1 == package { print $2; exit }' "$SOURCES_FILE")"
+    fi
+    return 0
+}
+
 debup_tx_build_remove_plan() {
     local target="$1"
     TXN_ID="$(debup_tx_new_id)"
     debup_tx_event "resolving"
-    debup_json_load_protected
     local old_version=""
-    old_version="$(debup_json_installed_version "$target")"
-    if [[ -z "$old_version" ]]; then
-        TXN_ERROR="package $target is not installed"
-        TXN_ERROR_CODE="not_installed"
+    if ! debup_remove_validate_target "$target"; then
+        TXN_ERROR="$REMOVE_ERROR"
+        TXN_ERROR_CODE="$REMOVE_ERROR_CODE"
         return 1
     fi
-    local prot=false
-    [[ -v DEBUP_PROTECTED["$target"] ]] && prot=true
-    if [[ "$prot" == "true" ]]; then
-        TXN_ERROR="package $target is essential or protected and cannot be removed"
-        TXN_ERROR_CODE="protected_package"
-        return 1
-    fi
+    old_version="$REMOVE_OLD_VERSION"
     debup_tx_event "simulating"
-    local apt_plan=""
-    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate purge -y --auto-remove "$target" 2>&1)"; then
-        TXN_ERROR="APT could not resolve the requested removal"
-        TXN_ERROR_CODE="simulation_failed"
+    if ! debup_remove_simulate "$target"; then
+        TXN_ERROR="$REMOVE_ERROR"
+        TXN_ERROR_CODE="$REMOVE_ERROR_CODE"
         return 1
     fi
-    local removals_json="[]"
-    removals_json="$(printf '%s\n' "$apt_plan" | awk '$1 == "Remv" || $1 == "Purg" { n = $2; sub(/:.*/, "", n); print n }' | jq -R -s -c 'split("\n") | map(select(length > 0))')"
-    local protected_hits=""
-    protected_hits="$(printf '%s\n' "$apt_plan" | awk '$1 == "Remv" || $1 == "Purg" { n = $2; sub(/:.*/, "", n); print n }' | while IFS= read -r victim; do
-        [[ -v DEBUP_PROTECTED["$victim"] ]] && printf '%s\n' "$victim"
-    done)"
-    if [[ -n "$protected_hits" ]]; then
-        TXN_ERROR="removing $target would also remove protected package(s): $(printf '%s' "$protected_hits" | paste -sd ', ' -)"
-        TXN_ERROR_CODE="protected_package"
-        return 1
-    fi
+    local apt_plan="$REMOVE_APT_PLAN"
+    local removals_json="$REMOVE_REMOVALS_JSON"
+    local repo="$REMOVE_REPO"
     debup_tx_ensure_plan_dir || { TXN_ERROR="unable to create the transaction plan directory"; TXN_ERROR_CODE="internal"; return 1; }
     local simulate_sha="" fingerprint=""
     simulate_sha="$(debup_tx_fingerprint "$apt_plan" "$old_version")"
     fingerprint="$simulate_sha"
-    local repo=""
-    if [[ -f "$SOURCES_FILE" ]]; then
-        repo="$(awk -F'|' -v package="$target" '$1 == package { print $2; exit }' "$SOURCES_FILE")"
-    fi
     TXN_PLAN_JSON="$(jq -cn --arg transaction_id "$TXN_ID" --arg package "$target" --arg repo "$repo" \
         --arg version_from "$old_version" --arg simulate_sha256 "$simulate_sha" --arg fingerprint "$fingerprint" \
         --argjson removals "$removals_json" \
@@ -3643,16 +3677,66 @@ debup_remove() {
     echo -e "${BLUE}---------------------------------------${NC}"
     [ -z "$PKG" ] && { echo -e "${YELLOW}${MSG_USAGE_REMOVE}${NC}"; return 1; }
 
+    # Same order and safeguards as the JSON remove plan: name shape,
+    # installed state, protected target, APT simulation, protected
+    # victims. Nothing is purged before all of them pass.
+    if [[ ! "$PKG" =~ ^[a-z0-9][a-z0-9+.-]*$ ]]; then
+        printf "${RED}✖ %b${NC}\n" "$(printf "${MSG_REMOVE_INVALID_NAME:-Refusing to remove %s: invalid package name.}" "$PKG")" >&2
+        return 1
+    fi
+    if ! debup_remove_validate_target "$PKG"; then
+        case "$REMOVE_ERROR_CODE" in
+            not_installed)
+                printf "${RED}✖ %b${NC}\n" "$(printf "${MSG_REMOVE_NOT_INSTALLED:-Refusing to remove %s: package is not installed.}" "$PKG")" >&2
+                ;;
+            protected_package)
+                printf "${RED}✖ %b${NC}\n" "$(printf "${MSG_REMOVE_PROTECTED:-Refusing to remove %s: essential or protected package.}" "$PKG")" >&2
+                ;;
+            *)
+                printf "${RED}✖ %s${NC}\n" "$REMOVE_ERROR" >&2
+                ;;
+        esac
+        return 1
+    fi
+    if ! debup_remove_simulate "$PKG"; then
+        if [[ "$REMOVE_ERROR_CODE" == "protected_package" ]]; then
+            local victims=""
+            victims="$(printf '%s' "$REMOVE_PROTECTED_HITS" | paste -sd ', ' -)"
+            printf "${RED}✖ %b${NC}\n" "$(printf "${MSG_REMOVE_PROTECTED_VICTIMS:-Refusing to remove %s: it would also remove protected package(s): %s}" "$PKG" "$victims")" >&2
+        else
+            printf "${RED}✖ %b${NC}\n" "$(printf "${MSG_REMOVE_SIMULATE_FAILED:-Refusing to remove %s: APT could not resolve the removal.}" "$PKG")" >&2
+        fi
+        return 1
+    fi
+
+    local -a purge_list=("$PKG")
+    local removal="" item="" seen=""
+    while IFS= read -r removal; do
+        [[ -n "$removal" ]] || continue
+        seen="false"
+        for item in "${purge_list[@]}"; do
+            if [[ "$item" == "$removal" ]]; then
+                seen="true"
+                break
+            fi
+        done
+        [[ "$seen" == "true" ]] || purge_list+=("$removal")
+    done <<< "$REMOVE_REMOVALS"
+
+    printf "${BLUE}::${NC} ${CYAN}%b${NC}\n" "${MSG_REMOVE_SIMULATION_HEADER:-The following packages would be removed:}"
+    for removal in "${purge_list[@]}"; do
+        printf '  - %s\n' "$removal"
+    done
+
     if [ "$DRY_RUN" = "true" ]; then
-        printf "${YELLOW}%b${NC}\n" "$(printf "$MSG_DRY_REMOVE_TRACK" "${CYAN}${PKG}${YELLOW}" "${SOURCES_FILE}")"
-        printf "${YELLOW}%b${NC}\n" "$(printf "$MSG_DRY_REMOVE_APT" "${PKG}")"
+        printf "${YELLOW}%b${NC}\n" "${MSG_DRY_REMOVE_NOOP:-[Dry-run] No packages were purged and tracking is unchanged.}"
         echo -e "${BLUE}---------------------------------------${NC}"
         return 0
     fi
 
     if [ "$ASSUME_YES" != "true" ]; then
         local confirm=""
-        prompt_read confirm "$(printf "${MSG_PROMPT_REMOVE_CONFIRM:-Purger '%s' et le retirer du suivi ? [o/N] : }" "${PKG}")\n" || confirm="n"
+        prompt_read confirm "$(printf "${MSG_PROMPT_REMOVE_CONFIRM_LIST:-Purge these packages? [y/N]: }")\n" || confirm="n"
         if [[ ! "$confirm" =~ ^[oOyY]$ ]]; then
             echo -e "${BLUE}---------------------------------------${NC}"
             echo -e "${RED}${MSG_OP_CANCELED}${NC}"
@@ -3660,44 +3744,35 @@ debup_remove() {
         fi
     fi
 
-    local remove_old_version=""
-    local remove_repo=""
-    remove_old_version="$(debup_json_installed_version "$PKG")"
-    if [ -f "$SOURCES_FILE" ]; then
-        remove_repo="$(awk -F'|' -v package="$PKG" '$1 == package { print $2; exit }' "$SOURCES_FILE")"
-    fi
     printf "${BLUE}::${NC} ${CYAN}%b${NC}\n" "$(printf "$MSG_APT_PURGING" "${PKG}")"
-    if run_apt_styled purge -y "$PKG"; then
-        if [ -f "$SOURCES_FILE" ] && awk -F'|' -v package="$PKG" '$1 == package { found = 1 } END { exit !found }' "$SOURCES_FILE"; then
-            local tmp_sources
-            tmp_sources=$(mktemp "${TEMP_DIR}/sources.XXXXXX") || {
-                echo -e "${RED}✖ Failed to create a source-list staging file.${NC}" >&2
-                return 1
-            }
-
-            if ! awk -F'|' -v package="$PKG" '$1 != package' "$SOURCES_FILE" > "$tmp_sources"; then
-                rm -f -- "$tmp_sources"
-                echo -e "${RED}✖ Failed to filter the existing source list.${NC}" >&2
-                return 1
-            fi
-            if ! atomic_replace_sources "$tmp_sources"; then
-                rm -f -- "$tmp_sources"
-                echo -e "${RED}✖ Package was purged, but its tracking entry could not be removed.${NC}" >&2
-                return 1
-            fi
-            rm -f -- "$tmp_sources"
-            printf "${GREEN}%b${NC}\n" "$(printf "$MSG_REMOVE_TRACK_SUCCESS" "${PKG}")"
-        fi
-
-        if ! $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y >/dev/null 2>&1; then
-            echo -e "${YELLOW}⚠ Package was purged, but APT autoremove did not complete successfully.${NC}" >&2
-        fi
-        printf "${GREEN}✔ %b${NC}\n" "$(printf "$MSG_APT_PURGE_SUCCESS" "${PKG}")"
-        debup_history_log "remove" "$PKG" "$remove_repo" "" "$remove_old_version" "" "true" ""
-    else
-        printf "${RED}✖ %b${NC}\n" "$(printf "$MSG_APT_PURGE_FAIL" "${PKG}")"
-        debup_history_log "remove" "$PKG" "$remove_repo" "" "$remove_old_version" "" "false" "apt_purge_failed"
+    if ! run_apt_styled purge -y --auto-remove "$PKG"; then
+        printf "${RED}✖ %b${NC}\n" "$(printf "$MSG_APT_PURGE_FAIL" "${PKG}")" >&2
+        debup_history_log "remove" "$PKG" "$REMOVE_REPO" "" "$REMOVE_OLD_VERSION" "" "false" "apt_purge_failed"
+        return 1
     fi
+    if [ -f "$SOURCES_FILE" ] && awk -F'|' -v package="$PKG" '$1 == package { found = 1 } END { exit !found }' "$SOURCES_FILE"; then
+        local tmp_sources
+        tmp_sources=$(mktemp "${TEMP_DIR}/sources.XXXXXX") || {
+            echo -e "${RED}✖ Failed to create a source-list staging file.${NC}" >&2
+            return 1
+        }
+
+        if ! awk -F'|' -v package="$PKG" '$1 != package' "$SOURCES_FILE" > "$tmp_sources"; then
+            rm -f -- "$tmp_sources"
+            echo -e "${RED}✖ Failed to filter the existing source list.${NC}" >&2
+            return 1
+        fi
+        if ! atomic_replace_sources "$tmp_sources"; then
+            rm -f -- "$tmp_sources"
+            echo -e "${RED}✖ Package was purged, but its tracking entry could not be removed.${NC}" >&2
+            return 1
+        fi
+        rm -f -- "$tmp_sources"
+        printf "${GREEN}%b${NC}\n" "$(printf "$MSG_REMOVE_TRACK_SUCCESS" "${PKG}")"
+    fi
+    printf "${GREEN}✔ %b${NC}\n" "$(printf "$MSG_APT_PURGE_SUCCESS" "${PKG}")"
+    debup_history_log "remove" "$PKG" "$REMOVE_REPO" "" "$REMOVE_OLD_VERSION" "" "true" ""
+    return 0
 }
 
 if [ "$JSON_MODE" = "true" ]; then

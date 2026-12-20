@@ -290,7 +290,9 @@ reset_cache() {
     : > "$CURL_LOG"
 }
 
-run_json() {
+run_cli() {
+    local stdin_file="$1"
+    shift
     reset_cache
     set +e
     env -i PATH="$TEST_DIR/fakebin:/usr/bin:/bin" HOME="$TEST_DIR/home" CURL_LOG="$CURL_LOG" \
@@ -300,9 +302,22 @@ run_json() {
         FAKE_403_REPO="${FAKE_403_REPO:-}" GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
         FAKE_APT_PURGE_REMOVALS="${FAKE_APT_PURGE_REMOVALS:-}" APT_PURGED_LOG="${APT_PURGED_LOG:-}" \
         FAKE_APT_ORPHAN_MARKER="${FAKE_APT_ORPHAN_MARKER:-}" FAKE_APT_SIMULATE_FAIL="${FAKE_APT_SIMULATE_FAIL:-}" \
-        bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" </dev/null
-    JSON_RC=$?
+        FAKE_APT_FAIL="${FAKE_APT_FAIL:-}" \
+        bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" < "$stdin_file"
+    CLI_RC=$?
     set -e
+}
+
+run_json() {
+    run_cli /dev/null "$@"
+    JSON_RC=$CLI_RC
+}
+
+run_text() {
+    local stdin_file="$1"
+    shift
+    run_cli "$stdin_file" "$@"
+    TEXT_RC=$CLI_RC
 }
 
 fail() {
@@ -324,6 +339,10 @@ count_lines() {
     else
         printf '0\n'
     fi
+}
+
+count_purges() {
+    awk 'index($0, "purge -y --auto-remove") && !index($0, "--simulate") { n++ } END { print n + 0 }' "$1"
 }
 
 # --- search: multisource, fork skipped, states, no ANSI -------------------
@@ -620,6 +639,82 @@ run_json --json config
 jq_assert '.data.probe_concurrency == 12' "config set after dry-run persisted"
 run_json --json config set probe_concurrency 99
 [[ "$JSON_RC" -eq 2 ]] || fail "config invalid value exit code $JSON_RC"
+
+# --- text remove: same safeguards and simulation as the JSON path ---------------------
+text_stdin="$TEST_DIR/text-stdin"
+: > "$text_stdin"
+FAKE_APT_PURGE_REMOVALS="termscp libdep"
+source_line='termscp|veeso/termscp'
+
+# Dry-run simulates and lists everything, but purges/untracks/writes nothing.
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+purge_before="$(count_purges "$TEST_DIR/apt.log")"
+sources_before="$(cat "$TEST_DIR/etc/debup/sources.list")"
+history_before="$(count_lines "$TEST_DIR/history.jsonl")"
+run_text /dev/null --dry-run remove --yes termscp
+[[ "$TEXT_RC" -eq 0 ]] || fail "text remove dry-run exit code $TEXT_RC"
+grep -q -- 'apt-get --simulate purge -y --auto-remove termscp' "$TEST_DIR/apt.log" || fail "text remove dry-run did not simulate"
+[[ "$(count_purges "$TEST_DIR/apt.log")" == "$purge_before" ]] || fail "text remove dry-run purged"
+[[ "$(cat "$TEST_DIR/etc/debup/sources.list")" == "$sources_before" ]] || fail "text remove dry-run changed tracking"
+[[ "$(count_lines "$TEST_DIR/history.jsonl")" == "$history_before" ]] || fail "text remove dry-run wrote history"
+grep -q 'libdep' "$OUT_FILE" || fail "text remove dry-run did not list the simulated removals"
+
+# Every refusal happens before a purge.
+refuse_without_purge() {
+    local label="$1"
+    shift
+    local purge_count=""
+    purge_count="$(count_purges "$TEST_DIR/apt.log")"
+    run_text /dev/null "$@"
+    [[ "$TEXT_RC" -ne 0 ]] || fail "$label was accepted"
+    [[ "$(count_purges "$TEST_DIR/apt.log")" == "$purge_count" ]] || fail "$label reached purge"
+}
+refuse_without_purge "remove with an APT regex name" remove 'lib.*'
+refuse_without_purge "remove with a leading dash name" remove -libfoo
+refuse_without_purge "remove of a package that is not installed" remove ghostpkg
+refuse_without_purge "remove of a protected target" remove bash
+grep -q 'bash' "$ERR_FILE" || fail "protected target refusal did not name the package"
+
+FAKE_APT_PURGE_REMOVALS="termscp libdep bash"
+refuse_without_purge "remove with a protected transitive victim" remove --yes termscp
+grep -q 'bash' "$ERR_FILE" || fail "protected victim refusal did not name the victim"
+FAKE_APT_PURGE_REMOVALS="termscp libdep"
+
+FAKE_APT_SIMULATE_FAIL=1
+refuse_without_purge "remove when APT simulation fails" remove --yes termscp
+FAKE_APT_SIMULATE_FAIL=""
+
+# Cancelling at the confirmation exits 3 and keeps the package tracked.
+printf 'n\n' > "$text_stdin"
+purge_before="$(count_purges "$TEST_DIR/apt.log")"
+run_text "$text_stdin" remove termscp
+[[ "$TEXT_RC" -eq 3 ]] || fail "cancelled text remove exit code $TEXT_RC"
+[[ "$(count_purges "$TEST_DIR/apt.log")" == "$purge_before" ]] || fail "cancelled text remove purged"
+grep -q 'libdep' "$OUT_FILE" || fail "confirmation did not list all simulated removals"
+grep -Fq "$source_line" "$TEST_DIR/etc/debup/sources.list" || fail "cancelled text remove changed tracking"
+
+# --yes purges exactly the simulated set, keeps foreign orphans and records history.
+: > "$TEST_DIR/apt-purged.log"
+purge_before="$(count_purges "$TEST_DIR/apt.log")"
+history_before="$(count_lines "$TEST_DIR/history.jsonl")"
+run_text /dev/null remove --yes termscp
+[[ "$TEXT_RC" -eq 0 ]] || fail "text remove --yes exit code $TEXT_RC"
+[[ "$(count_purges "$TEST_DIR/apt.log")" -eq $((purge_before + 1)) ]] || fail "text remove --yes did not run exactly one purge"
+[[ -e "$TEST_DIR/foreign-orphan" ]] || fail "text remove deleted an unrelated auto-installed orphan"
+purged_set="$(sort -u "$TEST_DIR/apt-purged.log" | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+expected_set="$(printf '%s\n' termscp libdep | sort -u | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+[[ "$purged_set" == "$expected_set" ]] || fail "text remove purged $purged_set, expected $expected_set"
+if grep -Fq "$source_line" "$TEST_DIR/etc/debup/sources.list"; then
+    fail "text remove did not untrack the purged package"
+fi
+jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.action == "remove" and .success == true' >/dev/null || fail "text remove history entry missing"
+
+# A failed purge is reported as a failure.
+FAKE_APT_FAIL=1
+run_text /dev/null remove --yes termscp
+[[ "$TEXT_RC" -ne 0 ]] || fail "text remove reported success after a failed purge"
+jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.action == "remove" and .success == false' >/dev/null || fail "failed text remove history entry missing"
+FAKE_APT_FAIL=""
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"
