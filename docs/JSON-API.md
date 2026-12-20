@@ -56,8 +56,9 @@ transaction_id, errors, complete}`.
 Apply re-verifies everything before touching the system: plan file
 exists, staged file checksum and metadata still match, the installed
 version is still `version_from`, and a fresh APT simulation hashes
-to the planned fingerprint. Any drift is refused with
-`code:"plan_stale"` and no changes. Applied plans are consumed
+to the planned fingerprint. Protected/denylisted targets and victims
+and APT holds are checked again at apply time. Any drift is refused
+with `code:"plan_stale"` and no changes. Applied plans are consumed
 (deleted); failed applies keep the plan for inspection. Plans expire
 after 24 hours (pruned when a new plan is written and by `doctor`;
 loading an expired plan refuses with `code:"plan_expired"`), and a
@@ -78,6 +79,19 @@ system change and keeps the plan applicable. An unknown id is refused
 with `code:"plan_not_found"` and exit 1. On `config set` it validates
 the value exactly like a real set but writes nothing; the envelope
 reports `applied:false`, `dry_run:true` and the requested `value`.
+
+Plans are validated strictly when loaded, before any APT call: the
+action must match the command being applied, the transaction id must
+match both the file name and its format, package/repository/source
+fields, dpkg versions, SHA-256 fields, removals and upgrade subplans
+must all be coherent. Any mismatch is refused with
+`code:"plan_invalid"` and the plan is kept for inspection. Plan ids
+carry at least 128 bits of randomness. `/var/lib/debup/plans` is
+root-owned mode 0700 (a broader existing directory is tightened), and
+plan files and staged packages are 0600; `DEBUP_PLAN_DIR` is honoured
+only with `DEBUP_TEST_MODE=1`. Plans written by older releases can be
+refused as `plan_invalid` after upgrading; they expire after 24 hours
+in any case.
 
 ## Search result fields
 
