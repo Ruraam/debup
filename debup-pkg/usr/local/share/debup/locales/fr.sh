@@ -169,6 +169,8 @@ MSG_HELP_CLEAN="Nettoyer le cache APT et les fichiers temporaires"
 MSG_HELP_HELP="Afficher cette aide"
 MSG_RUN_HELP_HINT="Lancez %s help pour plus d'informations."
 
+MSG_INVALID_PACKAGE_NAME="Nom de paquet invalide : %s"
+MSG_INVALID_REPO="Identifiant de dépôt GitHub invalide : %s"
 MSG_DRY_WOULD_DOWNLOAD="Téléchargerait :"
 MSG_DRY_WOULD_INSTALL="Installerait :"
 

@@ -169,6 +169,8 @@ MSG_HELP_CLEAN="APT-Cache und übrig gebliebene Dateien bereinigen"
 MSG_HELP_HELP="Diese Hilfe anzeigen"
 MSG_RUN_HELP_HINT="Führen Sie '%s help' für weitere Informationen aus."
 
+MSG_INVALID_PACKAGE_NAME="Ungültiger Paketname: %s"
+MSG_INVALID_REPO="Ungültige GitHub-Repository-Kennung: %s"
 MSG_DRY_WOULD_DOWNLOAD="Würde herunterladen:"
 MSG_DRY_WOULD_INSTALL="Würde installieren:"
 

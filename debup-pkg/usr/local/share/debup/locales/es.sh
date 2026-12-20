@@ -169,6 +169,8 @@ MSG_HELP_CLEAN="Limpiar caché de APT y archivos residuales"
 MSG_HELP_HELP="Mostrar esta ayuda"
 MSG_RUN_HELP_HINT="Ejecuta %s help para más información."
 
+MSG_INVALID_PACKAGE_NAME="Nombre de paquete no válido: %s"
+MSG_INVALID_REPO="Identificador de repositorio de GitHub no válido: %s"
 MSG_DRY_WOULD_DOWNLOAD="Descargaría:"
 MSG_DRY_WOULD_INSTALL="Instalaría:"
 

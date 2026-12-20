@@ -80,6 +80,54 @@ expect_rejected "pin with multiple packages" pin package-one package-two
 expect_rejected "unpin without a package" unpin
 expect_rejected "unpin with multiple packages" unpin package-one package-two
 
+# APT version/release syntax, patterns, local paths, architecture suffixes,
+# trailing +/- patterns and leading dashes are refused before any external call.
+: > "$TEST_DIR/commands.log"
+for bad_target in 'foo=1.0' 'foo/stable=1.0' 'foo+' 'foo-' 'lib.*' '/tmp/evil.deb' 'foo:arm64'; do
+    if "$DEBUP" install "$bad_target" >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
+        fail "install accepted invalid target: $bad_target"
+    fi
+done
+for bad_pin in '-foo' 'foo=1.0' 'lib.*'; do
+    if "$DEBUP" pin "$bad_pin" >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
+        fail "pin accepted invalid target: $bad_pin"
+    fi
+    if "$DEBUP" unpin "$bad_pin" >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
+        fail "unpin accepted invalid target: $bad_pin"
+    fi
+done
+for bad_repo in '../evil' 'owner/../evil' 'owner/repo/extra' $'owner/repo\x01'; do
+    if "$DEBUP" info "$bad_repo" >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
+        fail "info accepted invalid repository: $bad_repo"
+    fi
+    if "$DEBUP" inspect "$bad_repo" >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
+        fail "inspect accepted invalid repository: $bad_repo"
+    fi
+done
+if [[ -s "$TEST_DIR/commands.log" ]]; then
+    fail "invalid targets invoked an external command: $(cat "$TEST_DIR/commands.log")"
+fi
+
+# Ordinary APT names and owner/repo slugs keep working.
+: > "$TEST_DIR/commands.log"
+"$DEBUP" install package-one >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr" ||
+    fail "install of a valid APT package name was rejected"
+"$DEBUP" pin package-one >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr" ||
+    fail "pin of a valid package name was rejected"
+"$DEBUP" unpin package-one >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr" ||
+    fail "unpin of a valid package name was rejected"
+grep -q 'apt-get --simulate install package-one' "$TEST_DIR/commands.log" ||
+    fail "valid APT install did not reach the simulation"
+grep -q -- '--no-remove install package-one' "$TEST_DIR/commands.log" ||
+    fail "valid APT install did not reach the install"
+grep -q 'apt-mark hold package-one' "$TEST_DIR/commands.log" ||
+    fail "valid pin did not reach apt-mark"
+grep -q 'apt-mark unhold package-one' "$TEST_DIR/commands.log" ||
+    fail "valid unpin did not reach apt-mark"
+"$DEBUP" info owner/repo >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr" || true
+grep -q 'curl' "$TEST_DIR/commands.log" ||
+    fail "valid owner/repo info did not reach the API"
+
 # Supported confirmation flags remain accepted, and dry-run must not reach
 # apt-mark for pin/unpin or apt-get for remove. A missing package is now
 # refused before any APT simulation, exactly like the JSON remove plan.

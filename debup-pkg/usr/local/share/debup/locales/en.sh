@@ -169,6 +169,8 @@ MSG_HELP_CLEAN="Clean APT cache and leftover files"
 MSG_HELP_HELP="Show this help"
 MSG_RUN_HELP_HINT="Run %s help for more information."
 
+MSG_INVALID_PACKAGE_NAME="Invalid package name: %s"
+MSG_INVALID_REPO="Invalid GitHub repository identifier: %s"
 MSG_DRY_WOULD_DOWNLOAD="Would download:"
 MSG_DRY_WOULD_INSTALL="Would install:"
 
