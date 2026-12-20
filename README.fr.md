@@ -163,7 +163,7 @@ Pour installer une release précise : `dbp install proprietaire/depot@tag`.
 | `update` | `-v`, sans argument | Vérifier les mises à jour |
 | `upgrade` | `-u` | Appliquer les mises à jour |
 | `list` | `-l` | Lister les sources suivies |
-| `remove <paquet>` | `-r` | Purger et retirer le suivi |
+| `remove <paquet>` | `-r` | Purger (simulé et encadré) et retirer le suivi |
 | `pin <paquet>` / `unpin <paquet>` | `-p` / `-n` | Bloquer ou débloquer un paquet |
 | `stats` | `-S` | État des paquets, caches et API |
 | `history` | — | Afficher les transactions passées |
@@ -180,7 +180,7 @@ Les options sont spécifiques aux commandes : `--dry-run` / `-d` prévisualise l
 - Les téléchargements GitHub Releases sont comparés aux sommes SHA-256 publiées lorsque celles-ci sont disponibles.
 - Une somme prouve la cohérence avec le fichier de checksum publié ; elle n'authentifie pas à elle seule l'éditeur.
 - Les scripts mainteneur Debian peuvent s'exécuter en root. Inspectez les paquets inconnus avec `dbp inspect`.
-- debup simule les transactions APT concernées et refuse les plans supprimant des paquets installés ; `--no-remove` est aussi utilisé lorsque cela s'applique.
+- debup simule les transactions APT concernées et refuse les plans risqués (suppressions inattendues, paquets essentiels ou protégés) ; `--no-remove` est aussi utilisé lorsque cela s'applique.
 - Les paquets installés sont natifs. **debup ne sandboxe pas les applications.**
 
 Consultez **[Sécurité, vérification et limites](docs/GUIDE_FR.md#inspection-et-intégrité)** avant d'installer un logiciel provenant d'un éditeur inconnu.

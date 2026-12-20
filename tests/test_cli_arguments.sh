@@ -81,10 +81,12 @@ expect_rejected "unpin without a package" unpin
 expect_rejected "unpin with multiple packages" unpin package-one package-two
 
 # Supported confirmation flags remain accepted, and dry-run must not reach
-# apt-mark for pin/unpin or apt-get for remove.
+# apt-mark for pin/unpin or apt-get for remove. A missing package is now
+# refused before any APT simulation, exactly like the JSON remove plan.
 : > "$TEST_DIR/commands.log"
-"$DEBUP" --dry-run remove --yes package-one >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr" ||
-    fail "remove --dry-run --yes <package> was rejected"
+if "$DEBUP" --dry-run remove --yes package-one >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
+    fail "remove --dry-run --yes <missing package> was accepted"
+fi
 "$DEBUP" --dry-run pin package-one >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr" ||
     fail "pin --dry-run <package> was rejected"
 "$DEBUP" --dry-run unpin package-one >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr" ||

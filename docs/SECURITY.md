@@ -20,10 +20,14 @@ guides for operational detail):
   detects corruption/mismatch, it does not independently authenticate
   the publisher.
 - **Transactions**: every install/upgrade/remove plan is first
-  simulated with APT; any plan that would remove or purge installed
-  packages is refused; real installs use `--no-remove`. Held
-  (`apt-mark hold`) packages are refused. Debup never passes force
-  options to dpkg (no `--force-*`, no `--allow-downgrade` bypasses).
+  simulated with APT; install/upgrade plans that would remove or purge
+  installed packages are refused, and a remove plan is refused when it
+  would purge an essential/protected package, directly or through its
+  dependencies. Remove applies run exactly the simulated purge
+  (`--auto-remove`, without a free-standing autoremove); real installs
+  use `--no-remove`. Held (`apt-mark hold`) packages are refused.
+  Debup never passes force options to dpkg (no `--force-*`, no
+  `--allow-downgrade` bypasses).
 - **Secrets**: GitHub tokens are stored 0600, never printed, and
   never appear in JSON output (covered by a dedicated test).
 - **Filesystem**: temp work happens in a private mktemp directory,

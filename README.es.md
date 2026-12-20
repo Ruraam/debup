@@ -171,7 +171,7 @@ dbp install propietario/repositorio@vX.Y.Z
 | `update` | `-v`, sin argumento | Comprueba actualizaciones |
 | `upgrade` | `-u` | Aplica actualizaciones disponibles |
 | `list` | `-l` | Lista fuentes registradas |
-| `remove <paquete>` | `-r` | Purga un paquete y elimina su registro |
+| `remove <paquete>` | `-r` | Purga (simulado y protegido) un paquete y elimina su registro |
 | `pin <paquete>` | `-p` | Bloquea un paquete con APT |
 | `unpin <paquete>` | `-n` | Libera un bloqueo APT |
 | `stats` | `-S` | Muestra el estado de paquetes y cachés |
@@ -188,7 +188,7 @@ Añade `--dry-run` o `-d` a los comandos compatibles para previsualizar acciones
 - **Repositorio APT:** los paquetes se distribuyen mediante un repositorio firmado. El instalador fija la huella primaria GPG esperada antes de confiar en la clave.
 - **GitHub Releases:** debup verifica checksums SHA-256 compatibles. Un checksum detecta diferencias respecto al archivo publicado, pero por sí solo no autentica al editor.
 - **Privilegios:** los scripts de mantenimiento Debian pueden ejecutarse como root. Inspecciona paquetes desconocidos con `dbp inspect`.
-- **Transacciones APT:** debup simula las operaciones relevantes y rechaza planes que eliminen paquetes instalados; utiliza `--no-remove` cuando corresponde.
+- **Transacciones APT:** debup simula las operaciones relevantes y rechaza planes peligrosos (eliminaciones inesperadas, paquetes esenciales o protegidos); utiliza `--no-remove` cuando corresponde.
 - **Sin sandbox:** las aplicaciones se integran en el sistema anfitrión. debup no proporciona aislamiento como Flatpak.
 
 ## Publicación del repositorio APT
