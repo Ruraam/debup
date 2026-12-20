@@ -203,7 +203,9 @@ FAKE
 cat > "$TEST_DIR/fakebin/apt-mark" <<'FAKE'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "showhold" ]]; then
-    printf '%s\n' 'lockedpkg'
+    for p in ${FAKE_HELD_PACKAGES:-lockedpkg}; do
+        printf '%s\n' "$p"
+    done
 fi
 exit 0
 FAKE
@@ -285,6 +287,8 @@ chmod 0755 "$TEST_DIR/fakebin"/*
 export CURL_LOG="$TEST_DIR/curl.log"
 OUT_FILE="$TEST_DIR/out.json"
 ERR_FILE="$TEST_DIR/err.txt"
+# The plan-directory override is only honoured in explicit test mode.
+DEBUP_TEST_MODE=1
 
 reset_cache() {
     rm -rf -- "$TEST_DIR/home/.cache"
@@ -304,6 +308,7 @@ run_cli() {
         FAKE_APT_PURGE_REMOVALS="${FAKE_APT_PURGE_REMOVALS:-}" APT_PURGED_LOG="${APT_PURGED_LOG:-}" \
         FAKE_APT_ORPHAN_MARKER="${FAKE_APT_ORPHAN_MARKER:-}" FAKE_APT_SIMULATE_FAIL="${FAKE_APT_SIMULATE_FAIL:-}" \
         FAKE_APT_FAIL="${FAKE_APT_FAIL:-}" ROOTFS="${ROOTFS:-}" DEBUP_TEST_MODE="${DEBUP_TEST_MODE:-}" \
+        FAKE_HELD_PACKAGES="${FAKE_HELD_PACKAGES:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" < "$stdin_file"
     CLI_RC=$?
     set -e
@@ -479,10 +484,15 @@ jq_assert '.plan == null and .errors[0].code == "protected_package"' "protected 
 [[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "protected fake target reached APT"
 
 # ROOTFS is only honoured in explicit test mode.
+printf 'Package: fastfetch\nEssential: yes\n' > "$fake_status"
 DEBUP_TEST_MODE=""
-run_json --json remove termscp
-[[ "$JSON_RC" -eq 0 ]] || fail "ROOTFS without test mode changed the result"
-jq_assert '.plan.action == "remove"' "remove plan with ROOTFS ignored"
+run_json --json search fastfetch --source apt
+[[ "$JSON_RC" -eq 0 ]] || fail "search without test mode exit code $JSON_RC"
+jq_assert '.results[] | select(.name == "fastfetch") | .protected == false' "ROOTFS must be ignored without test mode"
+DEBUP_TEST_MODE=1
+run_json --json search fastfetch --source apt
+[[ "$JSON_RC" -eq 0 ]] || fail "search in test mode exit code $JSON_RC"
+jq_assert '.results[] | select(.name == "fastfetch") | .protected == true' "ROOTFS must be honoured in test mode"
 
 # Missing or empty dpkg status is an explicit failure, never an empty set.
 ROOTFS="$TEST_DIR/emptyroot"
@@ -529,7 +539,7 @@ run_json --json list
 [[ "$JSON_RC" -eq 0 ]] || fail "list with unavailable protected set exit code $JSON_RC"
 jq_assert '(.packages | length > 0) and ([.packages[].protected] | all(. == null))' "list protected must be null"
 ROOTFS=""
-DEBUP_TEST_MODE=""
+DEBUP_TEST_MODE=1
 
 # --- transaction plan/apply: source-switch install ----------------------------------
 run_json --json install fastfetch-cli/fastfetch
@@ -639,6 +649,123 @@ jq_assert '(.applied == false) and (.dry_run == true) and (.transaction_id == "'
 run_json --json upgrade --apply "$upgrade_id"
 [[ "$JSON_RC" -eq 0 ]] || fail "upgrade apply exit code $JSON_RC"
 grep -q 'dist-upgrade -y' "$TEST_DIR/apt.log" || grep -q 'dist-upgrade' "$TEST_DIR/apt.log" || fail "upgrade apply did not run dist-upgrade"
+
+# --- plan schema, provenance and permissions -------------------------------------------
+run_json --json install fastfetch
+apt_plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json install veeso/termscp
+gh_plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json remove termscp
+schema_remove_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json upgrade
+schema_upgrade_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+
+[[ "$apt_plan_id" =~ ^[0-9]{14}-[0-9a-f]{32}$ ]] || fail "plan id is not 128-bit random shaped"
+[[ "$apt_plan_id" != "$gh_plan_id" ]] || fail "plan ids repeat"
+[[ "$(stat -c %a "$TEST_DIR/plans")" == "700" ]] || fail "plan directory mode is not 0700"
+[[ "$(stat -c %a "$TEST_DIR/plans/$gh_plan_id.json")" == "600" ]] || fail "plan file mode is not 0600"
+[[ -f "$TEST_DIR/plans/$gh_plan_id.deb" ]] || fail "GitHub plan has no staged package"
+[[ "$(stat -c %a "$TEST_DIR/plans/$gh_plan_id.deb")" == "600" ]] || fail "staged package mode is not 0600"
+
+forge_plan() {
+    local src="$1" id="$2" filter="$3" mode="${4:-600}"
+    jq --arg id "$id" "$filter" "$TEST_DIR/plans/$src.json" > "$TEST_DIR/plans/$id.json" || fail "could not forge $id"
+    chmod "$mode" "$TEST_DIR/plans/$id.json"
+}
+
+expect_plan_invalid() {
+    local label="$1" action="$2" id="$3"
+    local apt_before=""
+    apt_before="$(count_lines "$TEST_DIR/apt.log")"
+    run_json --json "$action" --apply "$id"
+    [[ "$JSON_RC" -ne 0 ]] || fail "$label was accepted"
+    jq_assert '.errors[0].code == "plan_invalid"' "$label envelope"
+    [[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "$label reached APT"
+    [[ -f "$TEST_DIR/plans/$id.json" ]] || fail "$label deleted the plan"
+}
+
+forge_plan "$schema_remove_id" "forged-remove-01" '.transaction_id=$id | .package="lib.*"'
+expect_plan_invalid "invalid package" remove forged-remove-01
+forge_plan "$schema_remove_id" "forged-remove-02" '.transaction_id=$id | .repo="owner/../evil"'
+expect_plan_invalid "invalid repository" remove forged-remove-02
+forge_plan "$schema_remove_id" "forged-remove-03" '.transaction_id=$id | .source_from="none"'
+expect_plan_invalid "invalid source_from" remove forged-remove-03
+forge_plan "$schema_remove_id" "forged-remove-04" '.transaction_id=$id | .source_to="apt"'
+expect_plan_invalid "invalid source_to" remove forged-remove-04
+forge_plan "$schema_remove_id" "forged-remove-05" '.transaction_id=$id | .version_from="1.0 with space"'
+expect_plan_invalid "invalid version_from" remove forged-remove-05
+forge_plan "$schema_remove_id" "forged-remove-06" '.transaction_id=$id | .version_to="1.0"'
+expect_plan_invalid "non-null version_to" remove forged-remove-06
+forge_plan "$schema_remove_id" "forged-remove-07" '.transaction_id=$id | .simulate_sha256="zz"'
+expect_plan_invalid "invalid simulate_sha256" remove forged-remove-07
+forge_plan "$schema_remove_id" "forged-remove-08" '.transaction_id=$id | .fingerprint="1234"'
+expect_plan_invalid "invalid fingerprint" remove forged-remove-08
+forge_plan "$schema_remove_id" "forged-remove-09" '.transaction_id=$id | .deb_sha256="abc"'
+expect_plan_invalid "unexpected deb_sha256" remove forged-remove-09
+forge_plan "$schema_remove_id" "forged-remove-10" '.transaction_id=$id | .removals=["lib.*"]'
+expect_plan_invalid "invalid removals entry" remove forged-remove-10
+forge_plan "$schema_remove_id" "forged-remove-11" '.transaction_id=$id | .removals="libdep"'
+expect_plan_invalid "removals not an array" remove forged-remove-11
+forge_plan "$schema_remove_id" "forged-remove-12" '.transaction_id=$id | .action="install"'
+expect_plan_invalid "crossed action" remove forged-remove-12
+forge_plan "$schema_remove_id" "forged-remove-13" '.transaction_id="someone-else-01"'
+expect_plan_invalid "transaction id differs from file" remove forged-remove-13
+forge_plan "$schema_remove_id" "forged-remove-14" '. = "not an object"'
+expect_plan_invalid "plan is not an object" remove forged-remove-14
+forge_plan "$schema_remove_id" "forged-remove-15" '.transaction_id=$id' 644
+expect_plan_invalid "plan file is world-readable" remove forged-remove-15
+
+forge_plan "$gh_plan_id" "forged-install-01" '.transaction_id=$id | .source_to="none"'
+expect_plan_invalid "install source_to none" install forged-install-01
+forge_plan "$gh_plan_id" "forged-install-02" '.transaction_id=$id | .deb_sha256=null'
+expect_plan_invalid "GitHub install without deb checksum" install forged-install-02
+
+forge_plan "$schema_upgrade_id" "forged-upgrade-01" '.transaction_id=$id | .subplans=["bad id!"]'
+expect_plan_invalid "invalid upgrade subplan id" upgrade forged-upgrade-01
+forge_plan "$schema_upgrade_id" "forged-upgrade-02" '.transaction_id=$id | .complete="yes"'
+expect_plan_invalid "non-boolean upgrade complete" upgrade forged-upgrade-02
+forge_plan "$schema_upgrade_id" "forged-upgrade-03" '.transaction_id=$id | .package="termscp"'
+expect_plan_invalid "upgrade with a package" upgrade forged-upgrade-03
+
+# An existing plan directory with broad permissions is tightened before use.
+chmod 0755 "$TEST_DIR/plans"
+run_json --json --dry-run remove --apply "$schema_remove_id"
+[[ "$JSON_RC" -eq 0 ]] || fail "dry-run after broad plan directory exit code $JSON_RC"
+[[ "$(stat -c %a "$TEST_DIR/plans")" == "700" ]] || fail "broad plan directory was not tightened"
+
+# The plan-directory override is ignored without explicit test mode.
+DEBUP_TEST_MODE=""
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_json --json remove --apply "$schema_remove_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "plan override without test mode exit code $JSON_RC"
+jq_assert '.errors[0].code == "plan_not_found"' "plan override without test mode envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "ignored plan override reached APT"
+DEBUP_TEST_MODE=1
+
+# Holds are re-checked at apply time and keep the plan for inspection.
+FAKE_HELD_PACKAGES="termscp"
+run_json --json remove --apply "$schema_remove_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "held apply exit code $JSON_RC"
+jq_assert '.errors[0].code == "package_held"' "held apply envelope"
+[[ -f "$TEST_DIR/plans/$schema_remove_id.json" ]] || fail "held apply deleted the plan"
+FAKE_HELD_PACKAGES=""
+
+# Protected victims are re-checked from the stored removals at apply time.
+forge_plan "$schema_remove_id" "forged-remove-victim" '.transaction_id=$id | .removals=["termscp","bash"]'
+purge_before="$(count_purges "$TEST_DIR/apt.log")"
+run_json --json remove --apply forged-remove-victim
+[[ "$JSON_RC" -eq 1 ]] || fail "protected victim apply exit code $JSON_RC"
+jq_assert '.errors[0].code == "protected_package"' "protected victim apply envelope"
+[[ "$(count_purges "$TEST_DIR/apt.log")" == "$purge_before" ]] || fail "protected victim apply purged"
+[[ -f "$TEST_DIR/plans/forged-remove-victim.json" ]] || fail "protected victim apply deleted the plan"
+
+# A genuine plan still applies after all the forged ones.
+run_json --json remove --apply "$schema_remove_id"
+[[ "$JSON_RC" -eq 0 ]] || fail "valid remove plan no longer applies"
+[[ ! -e "$TEST_DIR/plans/$schema_remove_id.json" ]] || fail "applied remove plan was not consumed"
+run_json --json plan --cancel "$apt_plan_id"
+run_json --json plan --cancel "$gh_plan_id"
+run_json --json plan --cancel "$schema_upgrade_id"
 
 # --- inspect -------------------------------------------------------------------------------
 run_json --json inspect fastfetch-cli/fastfetch

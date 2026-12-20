@@ -81,7 +81,10 @@ declare -A DEBUP_PROTECTED=()
 CONF_DIR="/etc/debup"
 SOURCES_FILE="${CONF_DIR}/sources.list"
 HISTORY_FILE="${DEBUP_HISTORY_FILE:-/var/lib/debup/history.jsonl}"
-PLAN_DIR="${DEBUP_PLAN_DIR:-/var/lib/debup/plans}"
+PLAN_DIR="/var/lib/debup/plans"
+if [[ -n "${DEBUP_PLAN_DIR:-}" && "${DEBUP_TEST_MODE:-}" == "1" ]]; then
+    PLAN_DIR="$DEBUP_PLAN_DIR"
+fi
 DEBUP_PROBE_CONCURRENCY=4
 if [[ -r "${CONF_DIR}/config.sh" ]]; then
     # shellcheck source=/dev/null
@@ -1622,6 +1625,14 @@ debup_json_installed_version() {
     dpkg-query -W -f='${Version}' "$1" 2>/dev/null | tr -d '\r'
 }
 
+# 0 = held, 1 = not held, 2 = cannot verify
+debup_package_is_held() {
+    local pkg="$1" held=""
+    [[ -n "$pkg" ]] || return 1
+    held="$(apt-mark showhold 2>/dev/null)" || return 2
+    grep -qxF -- "$pkg" <<< "$held"
+}
+
 debup_json_arch_of_asset() {
     case "$1" in
         *arm64*|*aarch64*|*arm-64*) printf 'arm64\n' ;;
@@ -2379,15 +2390,30 @@ debup_tx_error_envelope() {
 
 debup_tx_new_id() {
     local rand=""
-    rand="$(head -c 3 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')"
-    [[ -n "$rand" ]] || rand="$RANDOM$RANDOM"
-    printf '%s-%s-%s' "$(date +%Y%m%d%H%M%S)" "$$" "$rand"
+    rand="$(head -c 16 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    if [[ ! "$rand" =~ ^[0-9a-f]{32}$ ]]; then
+        rand="$(printf '%08x%08x%08x%08x' "${SRANDOM:-$RANDOM}" "${SRANDOM:-$RANDOM}" "${SRANDOM:-$RANDOM}" "${SRANDOM:-$RANDOM}")"
+    fi
+    printf '%s-%s' "$(date +%Y%m%d%H%M%S)" "$rand"
+}
+
+debup_tx_secure_plan_dir() {
+    [[ -d "$PLAN_DIR" && ! -L "$PLAN_DIR" ]] || return 1
+    local owner="" mode=""
+    owner="$(stat -c %u "$PLAN_DIR" 2>/dev/null)" || return 1
+    [[ "$owner" == "0" || "$owner" == "$EUID" ]] || return 1
+    mode="$(stat -c %a "$PLAN_DIR" 2>/dev/null)" || return 1
+    if [[ "$mode" != "700" ]]; then
+        $ELEVATE chmod 0700 "$PLAN_DIR" >/dev/null 2>&1 || return 1
+    fi
+    return 0
 }
 
 debup_tx_ensure_plan_dir() {
     if [[ ! -d "$PLAN_DIR" ]]; then
-        $ELEVATE mkdir -p "$PLAN_DIR" >/dev/null 2>&1 || return 1
+        $ELEVATE install -d -m 0700 "$PLAN_DIR" >/dev/null 2>&1 || return 1
     fi
+    debup_tx_secure_plan_dir
 }
 
 debup_plan_prune_expired() {
@@ -2403,17 +2429,165 @@ debup_tx_fingerprint() {
 debup_tx_write_plan() {
     debup_plan_prune_expired
     local plan_json="$1"
-    local tmp_file="${PLAN_DIR}/.${TXN_ID}.tmp"
-    printf '%s\n' "$plan_json" | $ELEVATE tee "$tmp_file" >/dev/null 2>&1 || return 1
-    $ELEVATE mv -f -- "$tmp_file" "${PLAN_DIR}/${TXN_ID}.json" >/dev/null 2>&1
+    debup_tx_ensure_plan_dir || return 1
+    local tmp_file=""
+    tmp_file="$($ELEVATE mktemp "${PLAN_DIR}/.${TXN_ID}.XXXXXX")" || return 1
+    if ! printf '%s\n' "$plan_json" | $ELEVATE tee "$tmp_file" >/dev/null 2>&1 ||
+       ! $ELEVATE chmod 0600 "$tmp_file" >/dev/null 2>&1; then
+        $ELEVATE rm -f -- "$tmp_file" >/dev/null 2>&1 || true
+        return 1
+    fi
+    # Hard-link creation is atomic and refuses to replace an existing plan.
+    if ! $ELEVATE ln -- "$tmp_file" "${PLAN_DIR}/${TXN_ID}.json" >/dev/null 2>&1; then
+        $ELEVATE rm -f -- "$tmp_file" >/dev/null 2>&1 || true
+        return 1
+    fi
+    $ELEVATE rm -f -- "$tmp_file" >/dev/null 2>&1 || true
+}
+
+debup_tx_valid_version() {
+    [[ -z "$1" ]] || dpkg --validate-version "$1" >/dev/null 2>&1
+}
+
+debup_tx_valid_sha256() {
+    [[ "$1" =~ ^[0-9a-f]{64}$ ]]
+}
+
+debup_tx_invalid_plan() {
+    TXN_ERROR="transaction plan is invalid: $1"
+    TXN_ERROR_CODE="plan_invalid"
+    return 1
+}
+
+debup_tx_validate_plan() {
+    local plan="$1" txn_id="$2" expected_action="$3"
+    if ! jq -e 'type == "object"' >/dev/null 2>&1 <<< "$plan"; then
+        debup_tx_invalid_plan "not a JSON object"
+        return 1
+    fi
+    local action="" plan_txn="" package="" repo="" source_from="" source_to=""
+    local version_from="" version_to="" simulate_sha="" fingerprint="" deb_sha=""
+    action="$(jq -r '.action // empty' <<< "$plan")"
+    plan_txn="$(jq -r '.transaction_id // empty' <<< "$plan")"
+    package="$(jq -r '.package // empty' <<< "$plan")"
+    repo="$(jq -r '.repo // empty' <<< "$plan")"
+    source_from="$(jq -r '.source_from // empty' <<< "$plan")"
+    source_to="$(jq -r '.source_to // empty' <<< "$plan")"
+    version_from="$(jq -r '.version_from // empty' <<< "$plan")"
+    version_to="$(jq -r '.version_to // empty' <<< "$plan")"
+    simulate_sha="$(jq -r '.simulate_sha256 // empty' <<< "$plan")"
+    fingerprint="$(jq -r '.fingerprint // empty' <<< "$plan")"
+    deb_sha="$(jq -r '.deb_sha256 // empty' <<< "$plan")"
+
+    if [[ "$plan_txn" != "$txn_id" ]]; then
+        debup_tx_invalid_plan "transaction_id does not match the plan file"
+        return 1
+    fi
+    if [[ -z "$expected_action" || "$action" != "$expected_action" ]]; then
+        debup_tx_invalid_plan "unexpected action '$action' (expected '$expected_action')"
+        return 1
+    fi
+    if [[ -n "$repo" ]] && ! debup_valid_repo_slug "$repo"; then
+        debup_tx_invalid_plan "repository '$repo' is not a valid owner/repo"
+        return 1
+    fi
+    if ! debup_tx_valid_sha256 "$simulate_sha"; then
+        debup_tx_invalid_plan "simulate_sha256 is not a SHA-256"
+        return 1
+    fi
+    if ! debup_tx_valid_sha256 "$fingerprint"; then
+        debup_tx_invalid_plan "fingerprint is not a SHA-256"
+        return 1
+    fi
+
+    case "$action" in
+        install)
+            debup_valid_package_name "$package" || { debup_tx_invalid_plan "invalid package name"; return 1; }
+            [[ "$source_from" == "none" || "$source_from" == "installed" ]] || { debup_tx_invalid_plan "invalid source_from"; return 1; }
+            [[ "$source_to" == "apt" || "$source_to" == "github" ]] || { debup_tx_invalid_plan "invalid source_to"; return 1; }
+            debup_tx_valid_version "$version_from" || { debup_tx_invalid_plan "invalid version_from"; return 1; }
+            debup_tx_valid_version "$version_to" || { debup_tx_invalid_plan "invalid version_to"; return 1; }
+            if [[ "$source_to" == "github" ]]; then
+                debup_tx_valid_sha256 "$deb_sha" || { debup_tx_invalid_plan "deb_sha256 is required for a GitHub install"; return 1; }
+            elif [[ -n "$deb_sha" ]]; then
+                debup_tx_invalid_plan "deb_sha256 must be null for an APT install"
+                return 1
+            fi
+            ;;
+        remove)
+            debup_valid_package_name "$package" || { debup_tx_invalid_plan "invalid package name"; return 1; }
+            [[ "$source_from" == "installed" && "$source_to" == "none" ]] || { debup_tx_invalid_plan "invalid source fields"; return 1; }
+            [[ -n "$version_from" ]] && debup_tx_valid_version "$version_from" || { debup_tx_invalid_plan "invalid version_from"; return 1; }
+            [[ -z "$version_to" ]] || { debup_tx_invalid_plan "version_to must be null for a remove"; return 1; }
+            [[ -z "$deb_sha" ]] || { debup_tx_invalid_plan "deb_sha256 must be null for a remove"; return 1; }
+            if ! jq -e '.removals | type == "array"' >/dev/null 2>&1 <<< "$plan"; then
+                debup_tx_invalid_plan "removals must be an array"
+                return 1
+            fi
+            local victim=""
+            while IFS= read -r victim; do
+                debup_valid_package_name "$victim" || { debup_tx_invalid_plan "removals contains invalid package '$victim'"; return 1; }
+            done < <(jq -r '.removals[]' <<< "$plan")
+            ;;
+        upgrade)
+            if ! jq -e '.package == null and .repo == null' >/dev/null 2>&1 <<< "$plan"; then
+                debup_tx_invalid_plan "upgrade plans must not carry a package or repository"
+                return 1
+            fi
+            [[ "$source_from" == "installed" && "$source_to" == "apt+github" ]] || { debup_tx_invalid_plan "invalid source fields"; return 1; }
+            [[ -z "$version_from" && -z "$version_to" && -z "$deb_sha" ]] || { debup_tx_invalid_plan "upgrade version fields must be null"; return 1; }
+            if ! jq -e '.subplans | type == "array"' >/dev/null 2>&1 <<< "$plan" ||
+               ! jq -e '.complete | type == "boolean"' >/dev/null 2>&1 <<< "$plan"; then
+                debup_tx_invalid_plan "subplans and complete are required"
+                return 1
+            fi
+            local sub_id=""
+            while IFS= read -r sub_id; do
+                [[ "$sub_id" =~ ^[A-Za-z0-9-]{8,80}$ ]] || { debup_tx_invalid_plan "invalid subplan id '$sub_id'"; return 1; }
+            done < <(jq -r '.subplans[]' <<< "$plan")
+            ;;
+        *)
+            debup_tx_invalid_plan "unknown action '$action'"
+            return 1
+            ;;
+    esac
+
+    if [[ "$action" != "remove" ]] && jq -e '(.removals // []) | length > 0' >/dev/null 2>&1 <<< "$plan"; then
+        debup_tx_invalid_plan "removals are only valid for a remove"
+        return 1
+    fi
+    if [[ "$action" != "upgrade" ]] && jq -e '(.subplans // []) | length > 0' >/dev/null 2>&1 <<< "$plan"; then
+        debup_tx_invalid_plan "subplans are only valid for an upgrade"
+        return 1
+    fi
+    return 0
 }
 
 debup_tx_load_plan() {
-    local txn_id="$1"
-    [[ "$txn_id" =~ ^[A-Za-z0-9-]{8,80}$ ]] || return 1
-    [[ -f "${PLAN_DIR}/${txn_id}.json" ]] || return 1
+    local txn_id="$1" expected_action="${2:-}"
+    if [[ ! "$txn_id" =~ ^[A-Za-z0-9-]{8,80}$ ]]; then
+        TXN_ERROR="transaction plan not found"
+        TXN_ERROR_CODE="plan_not_found"
+        return 1
+    fi
+    local plan_file="${PLAN_DIR}/${txn_id}.json"
+    if [[ ! -f "$plan_file" ]]; then
+        TXN_ERROR="transaction plan not found"
+        TXN_ERROR_CODE="plan_not_found"
+        return 1
+    fi
+    if ! debup_tx_secure_plan_dir; then
+        debup_tx_invalid_plan "plan directory is not a secure root-owned 0700 directory"
+        return 1
+    fi
+    local plan_mode=""
+    plan_mode="$(stat -c %a "$plan_file" 2>/dev/null)" || plan_mode=""
+    if [[ "$plan_mode" != "600" ]]; then
+        debup_tx_invalid_plan "plan file permissions are too broad"
+        return 1
+    fi
     local mtime="" age=0
-    mtime="$(stat -c %Y "${PLAN_DIR}/${txn_id}.json" 2>/dev/null || echo 0)"
+    mtime="$(stat -c %Y "$plan_file" 2>/dev/null || echo 0)"
     age=$(( $(date +%s) - mtime ))
     if [[ "$age" -gt 86400 ]]; then
         debup_tx_delete_plan "$txn_id"
@@ -2421,8 +2595,8 @@ debup_tx_load_plan() {
         TXN_ERROR_CODE="plan_expired"
         return 1
     fi
-    TXN_PLAN_JSON="$(cat "${PLAN_DIR}/${txn_id}.json")"
-    jq -e 'type == "object" and (.transaction_id | type == "string")' <<< "$TXN_PLAN_JSON" >/dev/null 2>&1
+    TXN_PLAN_JSON="$(cat "$plan_file")"
+    debup_tx_validate_plan "$TXN_PLAN_JSON" "$txn_id" "$expected_action"
 }
 
 debup_tx_delete_plan() {
@@ -2571,7 +2745,7 @@ debup_tx_build_github_install_plan() {
         return 1
     fi
     debup_tx_ensure_plan_dir || { TXN_ERROR="unable to create the transaction plan directory"; TXN_ERROR_CODE="internal"; rm -f -- "$staged_tmp"; return 1; }
-    if ! $ELEVATE install -m 0644 "$staged_tmp" "${PLAN_DIR}/${TXN_ID}.deb" >/dev/null 2>&1; then
+    if ! $ELEVATE install -m 0600 "$staged_tmp" "${PLAN_DIR}/${TXN_ID}.deb" >/dev/null 2>&1; then
         TXN_ERROR="unable to stage the downloaded package for the plan"
         TXN_ERROR_CODE="internal"
         rm -f -- "$staged_tmp"
@@ -2658,7 +2832,7 @@ debup_tx_apply_install_plan() {
     TXN_ID="$txn_id"
     TXN_ERROR=""
     TXN_ERROR_CODE=""
-    debup_tx_load_plan "$txn_id" || { TXN_ERROR="transaction plan not found"; TXN_ERROR_CODE="plan_not_found"; return 1; }
+    debup_tx_load_plan "$txn_id" "install" || { TXN_ERROR="${TXN_ERROR:-transaction plan not found}"; TXN_ERROR_CODE="${TXN_ERROR_CODE:-plan_not_found}"; return 1; }
     debup_tx_event "verifying"
     local package_name="" repo="" version_from="" version_to="" deb_sha="" expected_pkg=""
     package_name="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
@@ -2720,6 +2894,18 @@ debup_tx_apply_install_plan() {
     if [[ "$resimulate_sha" != "$planned_sha" ]]; then
         TXN_ERROR="the APT plan changed since this transaction was planned"
         TXN_ERROR_CODE="plan_stale"
+        return 1
+    fi
+    local hold_rc=1
+    if debup_package_is_held "$package_name"; then hold_rc=0; else hold_rc=$?; fi
+    if [[ "$hold_rc" -eq 0 ]]; then
+        TXN_ERROR="package $package_name is held; unpin it first"
+        TXN_ERROR_CODE="package_held"
+        return 1
+    fi
+    if [[ "$hold_rc" -eq 2 ]]; then
+        TXN_ERROR="unable to verify APT package holds"
+        TXN_ERROR_CODE="hold_check_failed"
         return 1
     fi
     debup_tx_event "installing"
@@ -2795,7 +2981,7 @@ debup_tx_install_json() {
         TXN_ID="$apply_id"
         local plan_package="" plan_from="" plan_to=""
         if [[ "$DRY_RUN" == "true" ]]; then
-            debup_tx_load_plan "$apply_id" || {
+            debup_tx_load_plan "$apply_id" "install" || {
                 debup_tx_error_envelope "install" "apply" "${TXN_ERROR:-transaction plan not found}" "${TXN_ERROR_CODE:-plan_not_found}"
                 return 1
             }
@@ -2943,7 +3129,7 @@ debup_tx_build_remove_plan() {
 debup_tx_apply_remove_plan() {
     local txn_id="$1"
     TXN_ID="$txn_id"
-    debup_tx_load_plan "$txn_id" || { TXN_ERROR="transaction plan not found"; TXN_ERROR_CODE="plan_not_found"; return 1; }
+    debup_tx_load_plan "$txn_id" "remove" || { TXN_ERROR="${TXN_ERROR:-transaction plan not found}"; TXN_ERROR_CODE="${TXN_ERROR_CODE:-plan_not_found}"; return 1; }
     debup_tx_event "verifying"
     local package_name="" repo="" version_from=""
     package_name="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
@@ -2967,6 +3153,32 @@ debup_tx_apply_remove_plan() {
     if [[ "$resimulate_sha" != "$(jq -r '.simulate_sha256' <<< "$TXN_PLAN_JSON")" ]]; then
         TXN_ERROR="the APT plan changed since this transaction was planned"
         TXN_ERROR_CODE="plan_stale"
+        return 1
+    fi
+    if ! debup_remove_validate_target "$package_name"; then
+        TXN_ERROR="$REMOVE_ERROR"
+        TXN_ERROR_CODE="$REMOVE_ERROR_CODE"
+        return 1
+    fi
+    local victim=""
+    while IFS= read -r victim; do
+        [[ -n "$victim" ]] || continue
+        if [[ -v DEBUP_PROTECTED["$victim"] ]]; then
+            TXN_ERROR="removing $package_name would also remove protected package(s): $victim"
+            TXN_ERROR_CODE="protected_package"
+            return 1
+        fi
+    done < <(jq -r '.removals[]' <<< "$TXN_PLAN_JSON")
+    local hold_rc=1
+    if debup_package_is_held "$package_name"; then hold_rc=0; else hold_rc=$?; fi
+    if [[ "$hold_rc" -eq 0 ]]; then
+        TXN_ERROR="package $package_name is held; unpin it first"
+        TXN_ERROR_CODE="package_held"
+        return 1
+    fi
+    if [[ "$hold_rc" -eq 2 ]]; then
+        TXN_ERROR="unable to verify APT package holds"
+        TXN_ERROR_CODE="hold_check_failed"
         return 1
     fi
     debup_tx_event "applying"
@@ -3028,7 +3240,7 @@ debup_tx_remove_json() {
         TXN_ID="$apply_id"
         local plan_package=""
         if [[ "$DRY_RUN" == "true" ]]; then
-            debup_tx_load_plan "$apply_id" || {
+            debup_tx_load_plan "$apply_id" "remove" || {
                 debup_tx_error_envelope "remove" "apply" "${TXN_ERROR:-transaction plan not found}" "${TXN_ERROR_CODE:-plan_not_found}"
                 return 1
             }
@@ -3134,7 +3346,7 @@ debup_tx_build_upgrade_plan() {
 debup_tx_apply_upgrade_plan() {
     local txn_id="$1"
     TXN_ID="$txn_id"
-    debup_tx_load_plan "$txn_id" || { TXN_ERROR="transaction plan not found"; TXN_ERROR_CODE="plan_not_found"; return 1; }
+    debup_tx_load_plan "$txn_id" "upgrade" || { TXN_ERROR="${TXN_ERROR:-transaction plan not found}"; TXN_ERROR_CODE="${TXN_ERROR_CODE:-plan_not_found}"; return 1; }
     if [[ "$(jq -r '.complete // false' <<< "$TXN_PLAN_JSON")" != "true" ]]; then
         TXN_ERROR="the upgrade plan is incomplete: $(jq -r '.subplan_errors // empty' <<< "$TXN_PLAN_JSON")"
         TXN_ERROR_CODE="plan_incomplete"
@@ -3159,6 +3371,31 @@ debup_tx_apply_upgrade_plan() {
         TXN_ERROR_CODE="plan_stale"
         return 1
     fi
+    local -a subplan_ids=()
+    mapfile -t subplan_ids < <(jq -r '.subplans[]' <<< "$TXN_PLAN_JSON")
+    local main_plan_json="$TXN_PLAN_JSON"
+    local sub_id="" sub_pkg="" hold_rc=1
+    for sub_id in "${subplan_ids[@]}"; do
+        debup_tx_load_plan "$sub_id" "install" || {
+            TXN_ERROR="${TXN_ERROR:-invalid upgrade subplan}"
+            TXN_ERROR_CODE="${TXN_ERROR_CODE:-plan_invalid}"
+            return 1
+        }
+        sub_pkg="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
+        if debup_package_is_held "$sub_pkg"; then hold_rc=0; else hold_rc=$?; fi
+        if [[ "$hold_rc" -eq 0 ]]; then
+            TXN_ERROR="package $sub_pkg is held; unpin it first"
+            TXN_ERROR_CODE="package_held"
+            return 1
+        fi
+        if [[ "$hold_rc" -eq 2 ]]; then
+            TXN_ERROR="unable to verify APT package holds"
+            TXN_ERROR_CODE="hold_check_failed"
+            return 1
+        fi
+    done
+    TXN_PLAN_JSON="$main_plan_json"
+    TXN_ID="$txn_id"
     debup_tx_event "installing"
     if ! $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get --no-remove dist-upgrade -y >&2; then
         TXN_ERROR="APT system upgrade failed"
@@ -3167,9 +3404,6 @@ debup_tx_apply_upgrade_plan() {
         return 1
     fi
     debup_history_log "upgrade" "system" "" "apt" "" "" "true" ""
-    local -a subplan_ids=()
-    mapfile -t subplan_ids < <(jq -r '.subplans[]' <<< "$TXN_PLAN_JSON")
-    local sub_id=""
     for sub_id in "${subplan_ids[@]}"; do
         debup_tx_apply_install_plan "$sub_id" || return 1
     done
@@ -3202,7 +3436,7 @@ debup_tx_upgrade_json() {
     if [[ -n "$apply_id" ]]; then
         TXN_ID="$apply_id"
         if [[ "$DRY_RUN" == "true" ]]; then
-            debup_tx_load_plan "$apply_id" || {
+            debup_tx_load_plan "$apply_id" "upgrade" || {
                 debup_tx_error_envelope "upgrade" "apply" "${TXN_ERROR:-transaction plan not found}" "${TXN_ERROR_CODE:-plan_not_found}"
                 return 1
             }
