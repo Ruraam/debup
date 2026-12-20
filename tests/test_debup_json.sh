@@ -446,6 +446,25 @@ run_json --json token foo
 [[ "$JSON_RC" -eq 2 ]] || fail "unsupported exit code $JSON_RC"
 jq_assert '.error == "json_not_supported" and .command == "token"' "unsupported envelope"
 
+# --- invalid package/repository targets are refused before any external call ---
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+curl_before="$(count_lines "$CURL_LOG")"
+for bad_target in 'foo=1.0' 'foo+' 'foo-' 'lib.*' '/tmp/evil.deb' 'foo:arm64'; do
+    run_json --json install "$bad_target"
+    [[ "$JSON_RC" -eq 1 ]] || fail "invalid install target $bad_target exit code $JSON_RC"
+    jq_assert '.errors[0].code == "invalid_target"' "invalid install target envelope ($bad_target)"
+done
+for bad_repo in '../evil' 'owner/../evil' 'owner/repo/extra' $'owner/repo\x01'; do
+    run_json --json info "$bad_repo"
+    [[ "$JSON_RC" -eq 2 ]] || fail "invalid info repository $bad_repo exit code $JSON_RC"
+    jq_assert '.errors[0].code == "invalid_target"' "invalid info repository envelope ($bad_repo)"
+    run_json --json inspect "$bad_repo"
+    [[ "$JSON_RC" -eq 2 ]] || fail "invalid inspect repository $bad_repo exit code $JSON_RC"
+    jq_assert '.errors[0].code == "invalid_target"' "invalid inspect repository envelope ($bad_repo)"
+done
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "invalid JSON target reached APT"
+[[ "$(count_lines "$CURL_LOG")" == "$curl_before" ]] || fail "invalid JSON repository reached the network"
+
 # --- transaction plan/apply: source-switch install ----------------------------------
 run_json --json install fastfetch-cli/fastfetch
 [[ "$JSON_RC" -eq 0 ]] || fail "install plan exit code $JSON_RC"
