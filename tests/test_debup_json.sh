@@ -155,7 +155,11 @@ done
 marker_dir="$(dirname "${APT_MARKER:-/tmp/apt-marker}")"
 if [[ "$simulate" == "true" ]]; then
     if [[ " $* " == *" purge "* ]]; then
-        printf '%s\n' 'The following packages will be REMOVED:' '  libdep' 'Remv libdep [1.0]' 'Purg libdep [1.0]'
+        printf '%s\n' 'The following packages will be REMOVED:'
+        for p in ${FAKE_APT_PURGE_REMOVALS:-termscp libdep}; do
+            printf '  %s\n' "$p"
+            printf 'Remv %s [1.0]\nPurg %s [1.0]\n' "$p" "$p"
+        done
     elif [[ " $* " == *" dist-upgrade "* ]]; then
         if [[ -e "$marker_dir/simulate-v2" ]]; then
             printf '%s\n' 'Inst bash (9.9.9 Debian:stable [amd64])'
@@ -171,6 +175,25 @@ if [[ "$simulate" == "true" ]]; then
     fi
     [[ "${FAKE_APT_SIMULATE_FAIL:-}" != "1" ]] || exit 1
     exit 0
+fi
+if [[ " $* " == *" purge "* ]]; then
+    target=""
+    for a in "$@"; do
+        case "$a" in
+            -*) ;;
+            *) target="$a" ;;
+        esac
+    done
+    purged="$target"
+    if [[ " $* " == *" --auto-remove "* ]]; then
+        purged="$purged ${FAKE_APT_PURGE_REMOVALS:-termscp libdep}"
+    fi
+    for p in $purged; do
+        printf '%s\n' "$p" >> "${APT_PURGED_LOG:-/dev/null}"
+    done
+fi
+if [[ " $* " == *" autoremove "* ]]; then
+    [[ -z "${FAKE_APT_ORPHAN_MARKER:-}" ]] || rm -f -- "$FAKE_APT_ORPHAN_MARKER"
 fi
 [[ "${FAKE_APT_FAIL:-}" != "1" ]] || exit 1
 exit 0
@@ -275,6 +298,8 @@ run_json() {
         FIXTURE_FASTFETCH="$TEST_DIR/fastfetch.deb" FIXTURE_TERMSCP="$TEST_DIR/termscp.deb" FIXTURE_CHECKSUMS="$TEST_DIR/termscp-checksums.txt" \
         DEBUP_HISTORY_FILE="$TEST_DIR/history.jsonl" DEBUP_PLAN_DIR="$TEST_DIR/plans" FAKE_DPKG_AUDIT_FAIL="${FAKE_DPKG_AUDIT_FAIL:-}" \
         FAKE_403_REPO="${FAKE_403_REPO:-}" GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
+        FAKE_APT_PURGE_REMOVALS="${FAKE_APT_PURGE_REMOVALS:-}" APT_PURGED_LOG="${APT_PURGED_LOG:-}" \
+        FAKE_APT_ORPHAN_MARKER="${FAKE_APT_ORPHAN_MARKER:-}" FAKE_APT_SIMULATE_FAIL="${FAKE_APT_SIMULATE_FAIL:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" </dev/null
     JSON_RC=$?
     set -e
@@ -454,10 +479,16 @@ installs_after="$(grep -c -- '--no-remove install' "$TEST_DIR/apt.log")"
 rm -f "$TEST_DIR/simulate-v2"
 
 # --- remove plan/apply and protected refusal -------------------------------------------
+: > "$TEST_DIR/apt-purged.log"
+touch "$TEST_DIR/foreign-orphan"
+FAKE_APT_PURGE_REMOVALS="termscp libdep"
+APT_PURGED_LOG="$TEST_DIR/apt-purged.log"
+FAKE_APT_ORPHAN_MARKER="$TEST_DIR/foreign-orphan"
 run_json --json remove termscp
 [[ "$JSON_RC" -eq 0 ]] || fail "remove plan exit code $JSON_RC"
 jq_assert '(.plan.action == "remove") and (.plan.removals | index("libdep") != null)' "remove plan fields"
 remove_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+plan_removals="$(tail -n 1 "$OUT_FILE" | jq -c '.plan.removals | unique')"
 apt_calls_before="$(count_lines "$TEST_DIR/apt.log")"
 history_before="$(count_lines "$TEST_DIR/history.jsonl")"
 run_json --json --dry-run remove --apply "$remove_id"
@@ -468,7 +499,13 @@ jq_assert '(.applied == false) and (.dry_run == true) and (.transaction_id == "'
 [[ "$(count_lines "$TEST_DIR/history.jsonl")" == "$history_before" ]] || fail "dry-run remove apply wrote history"
 run_json --json remove --apply "$remove_id"
 [[ "$JSON_RC" -eq 0 ]] || fail "remove apply exit code $JSON_RC"
-grep -q 'apt-get purge -y termscp' "$TEST_DIR/apt.log" || fail "remove apply did not purge"
+[[ -e "$TEST_DIR/foreign-orphan" ]] || fail "remove apply deleted an unrelated auto-installed orphan"
+[[ "$(grep -c 'apt-get purge -y --auto-remove termscp' "$TEST_DIR/apt.log")" -eq 1 ]] || fail "remove apply did not run exactly one purge with --auto-remove"
+if grep -q 'apt-get autoremove' "$TEST_DIR/apt.log"; then
+    fail "remove apply still runs a standalone autoremove"
+fi
+purged_set="$(sort -u "$TEST_DIR/apt-purged.log" | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+[[ "$purged_set" == "$plan_removals" ]] || fail "purged set $purged_set differs from plan removals $plan_removals"
 run_json --json remove bash
 [[ "$JSON_RC" -eq 1 ]] || fail "protected remove exit code $JSON_RC"
 jq_assert '.errors[0].code == "protected_package"' "protected remove envelope"

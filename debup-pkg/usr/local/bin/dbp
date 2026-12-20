@@ -2860,7 +2860,7 @@ debup_tx_apply_remove_plan() {
         return 1
     fi
     debup_tx_event "applying"
-    if ! $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get purge -y "$package_name" >&2; then
+    if ! $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove "$package_name" >&2; then
         TXN_ERROR="APT removal failed"
         TXN_ERROR_CODE="apt_remove_failed"
         debup_history_log "remove" "$package_name" "$repo" "" "$version_from" "" "false" "apt_purge_failed"
@@ -2880,7 +2880,6 @@ debup_tx_apply_remove_plan() {
             return 1
         fi
     fi
-    $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y >/dev/null 2>&1 || true
     debup_history_log "remove" "$package_name" "$repo" "" "$version_from" "" "true" ""
     debup_tx_delete_plan "$txn_id"
     debup_tx_event "done"
