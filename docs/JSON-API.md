@@ -68,6 +68,11 @@ its staged file and answers `{command:"plan", action:"cancel",
 cancelled:true, complete:true}` (idempotent). Global
 upgrade plans reference per-package subplan ids and apply them
 sequentially after the APT phase, each re-verified the same way.
+Held packages are listed in the plan's `held_skipped` array, get no
+subplan and are counted neither as up to date nor as failures (the
+text upgrade prints the same list). The install apply envelope also
+carries `repo_from`, `repo_to` and `repo_updated` when reinstalling a
+tracked package moves its tracking entry to another repository.
 Every applied or failed transaction appends one JSON-Lines entry to
 `/var/lib/debup/history.jsonl` (`id, time, action, package, repo,
 source, old_version, new_version, success, error`).

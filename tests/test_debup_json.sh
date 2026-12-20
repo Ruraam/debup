@@ -767,6 +767,79 @@ run_json --json plan --cancel "$apt_plan_id"
 run_json --json plan --cancel "$gh_plan_id"
 run_json --json plan --cancel "$schema_upgrade_id"
 
+# --- holds are respected everywhere and tracking follows the repo ---------------------
+FAKE_HELD_PACKAGES="termscp"
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_text /dev/null install termscp
+[[ "$TEXT_RC" -ne 0 ]] || fail "text APT install accepted a held package"
+grep -q 'unpin' "$OUT_FILE" || fail "held refusal did not mention unpin"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "held text APT install reached APT"
+
+FAKE_HELD_PACKAGES="fastfetch"
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_json --json install fastfetch
+[[ "$JSON_RC" -eq 1 ]] || fail "held JSON plan exit code $JSON_RC"
+jq_assert '.errors[0].code == "package_held"' "held JSON plan envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "held JSON plan reached APT"
+
+FAKE_HELD_PACKAGES="termscp"
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_json --json install veeso/termscp
+[[ "$JSON_RC" -eq 1 ]] || fail "held GitHub JSON plan exit code $JSON_RC"
+jq_assert '.errors[0].code == "package_held"' "held GitHub JSON plan envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "held GitHub JSON plan reached APT"
+
+FAKE_HELD_PACKAGES=""
+run_json --json remove termscp
+held_plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+FAKE_HELD_PACKAGES="termscp"
+run_json --json remove --apply "$held_plan_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "held apply exit code $JSON_RC"
+jq_assert '.errors[0].code == "package_held"' "held apply envelope"
+[[ -f "$TEST_DIR/plans/$held_plan_id.json" ]] || fail "held apply deleted the plan"
+FAKE_HELD_PACKAGES=""
+
+printf 'termscp|veeso/termscp\n' >> "$TEST_DIR/etc/debup/sources.list"
+FAKE_HELD_PACKAGES="termscp"
+run_json --json upgrade
+[[ "$JSON_RC" -eq 0 ]] || fail "upgrade plan with held package exit code $JSON_RC"
+jq_assert '.plan.held_skipped | index("termscp") != null' "upgrade plan must list held packages"
+upgrade_plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+while IFS= read -r sub_id; do
+    [[ "$(jq -r '.package' "$TEST_DIR/plans/$sub_id.json")" != "termscp" ]] || fail "upgrade planned a held package"
+done < <(tail -n 1 "$OUT_FILE" | jq -r '.plan.subplans[]')
+run_text /dev/null upgrade --yes
+[[ "$TEXT_RC" -eq 0 ]] || fail "text upgrade with held package exit code $TEXT_RC"
+grep -q 'Skipped 1 held package(s): termscp' "$OUT_FILE" || fail "text upgrade did not report the held package"
+FAKE_HELD_PACKAGES=""
+run_json --json plan --cancel "$upgrade_plan_id"
+
+# Reinstalling from another repository moves the tracking entry (text).
+sed -i 's#^termscp|veeso/termscp$#termscp|oldowner/termscp#' "$TEST_DIR/etc/debup/sources.list"
+run_text /dev/null install veeso/termscp -y
+[[ "$TEXT_RC" -eq 0 ]] || fail "text reinstall from another repo exit code $TEXT_RC"
+grep -q 'Tracking termscp moved from oldowner/termscp to veeso/termscp' "$OUT_FILE" || fail "text reinstall did not report the tracking move"
+[[ "$(grep -c '^termscp|' "$TEST_DIR/etc/debup/sources.list")" -eq 1 ]] || fail "tracking move left duplicates"
+grep -qx 'termscp|veeso/termscp' "$TEST_DIR/etc/debup/sources.list" || fail "tracking move did not persist"
+jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.package == "termscp" and .repo == "veeso/termscp"' >/dev/null || fail "tracking move was not journaled"
+
+# Same move through the JSON apply, reported in the envelope.
+sed -i 's#^termscp|veeso/termscp$#termscp|oldowner/termscp#' "$TEST_DIR/etc/debup/sources.list"
+run_json --json install veeso/termscp
+json_track_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json install --apply "$json_track_plan"
+[[ "$JSON_RC" -eq 0 ]] || fail "JSON reinstall from another repo exit code $JSON_RC"
+jq_assert '.repo_updated == true and .repo_from == "oldowner/termscp" and .repo_to == "veeso/termscp"' "JSON tracking move envelope"
+grep -qx 'termscp|veeso/termscp' "$TEST_DIR/etc/debup/sources.list" || fail "JSON tracking move did not persist"
+jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.package == "termscp" and .repo == "veeso/termscp"' >/dev/null || fail "JSON tracking move was not journaled"
+
+# Same repository: no tracking change.
+run_json --json install veeso/termscp
+same_repo_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json install --apply "$same_repo_plan"
+[[ "$JSON_RC" -eq 0 ]] || fail "same-repo reinstall exit code $JSON_RC"
+jq_assert '.repo_updated == false' "same-repo reinstall must not move tracking"
+
 # --- inspect -------------------------------------------------------------------------------
 run_json --json inspect fastfetch-cli/fastfetch
 [[ "$JSON_RC" -eq 0 ]] || fail "inspect exit code $JSON_RC"
