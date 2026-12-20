@@ -293,6 +293,14 @@ jq_assert() {
     jq -e "$1" "$OUT_FILE" >/dev/null 2>&1 || fail "$2"
 }
 
+count_lines() {
+    if [[ -f "$1" ]]; then
+        wc -l < "$1" | tr -d ' '
+    else
+        printf '0\n'
+    fi
+}
+
 # --- search: multisource, fork skipped, states, no ANSI -------------------
 GITHUB_TOKEN=""
 run_json --json search fastfetch
@@ -406,12 +414,31 @@ plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
 if grep -q -- '--no-remove' "$TEST_DIR/apt.log" 2>/dev/null; then
     fail "planning already applied a transaction"
 fi
+apt_calls_before="$(count_lines "$TEST_DIR/apt.log")"
+history_before="$(count_lines "$TEST_DIR/history.jsonl")"
+run_json --json --dry-run install --apply "$plan_id"
+[[ "$JSON_RC" -eq 0 ]] || fail "install dry-run apply exit code $JSON_RC"
+jq_assert '(.applied == false) and (.dry_run == true) and (.transaction_id == "'"$plan_id"'")' "install dry-run apply envelope"
+[[ -f "$TEST_DIR/plans/$plan_id.json" && -f "$TEST_DIR/plans/$plan_id.deb" ]] || fail "dry-run consumed the install plan"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_calls_before" ]] || fail "dry-run install apply ran APT"
+[[ "$(count_lines "$TEST_DIR/history.jsonl")" == "$history_before" ]] || fail "dry-run install apply wrote history"
 run_json --json install --apply "$plan_id"
 [[ "$JSON_RC" -eq 0 ]] || fail "install apply exit code $JSON_RC"
 jq_assert '.applied == true and .package == "fastfetch" and .transaction_id == "'"$plan_id"'"' "install apply envelope"
 grep -q -- '--no-remove install' "$TEST_DIR/apt.log" || fail "apply did not run the install"
 [[ ! -e "$TEST_DIR/plans/$plan_id.json" && ! -e "$TEST_DIR/plans/$plan_id.deb" ]] || fail "applied plan files were not cleaned up"
 jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.package == "fastfetch" and .success == true and .action == "update"' >/dev/null || fail "history entry for applied install missing"
+
+# --- dry-run apply validates the plan id without applying ------------------------------
+run_json --json --dry-run install --apply deadbeef-0000
+[[ "$JSON_RC" -eq 1 ]] || fail "dry-run install with unknown id exit code $JSON_RC"
+jq_assert '(.applied == false) and (.errors[0].code == "plan_not_found")' "dry-run install unknown id envelope"
+run_json --json --dry-run remove --apply deadbeef-0000
+[[ "$JSON_RC" -eq 1 ]] || fail "dry-run remove with unknown id exit code $JSON_RC"
+jq_assert '(.applied == false) and (.errors[0].code == "plan_not_found")' "dry-run remove unknown id envelope"
+run_json --json --dry-run upgrade --apply deadbeef-0000
+[[ "$JSON_RC" -eq 1 ]] || fail "dry-run upgrade with unknown id exit code $JSON_RC"
+jq_assert '(.applied == false) and (.errors[0].code == "plan_not_found")' "dry-run upgrade unknown id envelope"
 
 # --- stale plan is refused ------------------------------------------------------------
 run_json --json install veeso/termscp
@@ -431,6 +458,14 @@ run_json --json remove termscp
 [[ "$JSON_RC" -eq 0 ]] || fail "remove plan exit code $JSON_RC"
 jq_assert '(.plan.action == "remove") and (.plan.removals | index("libdep") != null)' "remove plan fields"
 remove_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+apt_calls_before="$(count_lines "$TEST_DIR/apt.log")"
+history_before="$(count_lines "$TEST_DIR/history.jsonl")"
+run_json --json --dry-run remove --apply "$remove_id"
+[[ "$JSON_RC" -eq 0 ]] || fail "remove dry-run apply exit code $JSON_RC"
+jq_assert '(.applied == false) and (.dry_run == true) and (.transaction_id == "'"$remove_id"'")' "remove dry-run apply envelope"
+[[ -f "$TEST_DIR/plans/$remove_id.json" ]] || fail "dry-run consumed the remove plan"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_calls_before" ]] || fail "dry-run remove apply ran APT"
+[[ "$(count_lines "$TEST_DIR/history.jsonl")" == "$history_before" ]] || fail "dry-run remove apply wrote history"
 run_json --json remove --apply "$remove_id"
 [[ "$JSON_RC" -eq 0 ]] || fail "remove apply exit code $JSON_RC"
 grep -q 'apt-get purge -y termscp' "$TEST_DIR/apt.log" || fail "remove apply did not purge"
@@ -452,6 +487,14 @@ run_json --json upgrade
 [[ "$JSON_RC" -eq 0 ]] || fail "upgrade plan exit code $JSON_RC"
 jq_assert '(.plan.action == "upgrade") and (.plan.subplans | length >= 1)' "upgrade plan fields"
 upgrade_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+apt_calls_before="$(count_lines "$TEST_DIR/apt.log")"
+history_before="$(count_lines "$TEST_DIR/history.jsonl")"
+run_json --json --dry-run upgrade --apply "$upgrade_id"
+[[ "$JSON_RC" -eq 0 ]] || fail "upgrade dry-run apply exit code $JSON_RC"
+jq_assert '(.applied == false) and (.dry_run == true) and (.transaction_id == "'"$upgrade_id"'")' "upgrade dry-run apply envelope"
+[[ -f "$TEST_DIR/plans/$upgrade_id.json" ]] || fail "dry-run consumed the upgrade plan"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_calls_before" ]] || fail "dry-run upgrade apply ran APT"
+[[ "$(count_lines "$TEST_DIR/history.jsonl")" == "$history_before" ]] || fail "dry-run upgrade apply wrote history"
 run_json --json upgrade --apply "$upgrade_id"
 [[ "$JSON_RC" -eq 0 ]] || fail "upgrade apply exit code $JSON_RC"
 grep -q 'dist-upgrade -y' "$TEST_DIR/apt.log" || grep -q 'dist-upgrade' "$TEST_DIR/apt.log" || fail "upgrade apply did not run dist-upgrade"
@@ -520,6 +563,24 @@ jq_assert '.applied == true and .value == 8' "config set envelope"
 grep -Fq 'DEBUP_PROBE_CONCURRENCY=8' "$TEST_DIR/etc/debup/config.sh" || fail "config file was not written"
 run_json --json config
 jq_assert '.data.probe_concurrency == 8' "config persisted concurrency"
+run_json --json --dry-run config set probe_concurrency 12
+[[ "$JSON_RC" -eq 0 ]] || fail "config dry-run set exit code $JSON_RC"
+jq_assert '(.applied == false) and (.dry_run == true) and (.value == 12)' "config dry-run set envelope"
+grep -Fq 'DEBUP_PROBE_CONCURRENCY=8' "$TEST_DIR/etc/debup/config.sh" || fail "config dry-run changed the file"
+run_json --json config
+jq_assert '.data.probe_concurrency == 8' "config dry-run persisted nothing"
+run_json --dry-run config set probe_concurrency 12
+[[ "$JSON_RC" -eq 0 ]] || fail "config text dry-run set exit code $JSON_RC"
+grep -Fq 'DEBUP_PROBE_CONCURRENCY=8' "$TEST_DIR/etc/debup/config.sh" || fail "text config dry-run changed the file"
+run_json --json --dry-run config set probe_concurrency 99
+[[ "$JSON_RC" -eq 2 ]] || fail "config dry-run invalid value exit code $JSON_RC"
+jq_assert '.applied == false and (.errors | length) == 1' "config dry-run invalid value envelope"
+grep -Fq 'DEBUP_PROBE_CONCURRENCY=8' "$TEST_DIR/etc/debup/config.sh" || fail "invalid config dry-run changed the file"
+run_json --json config set probe_concurrency 12
+[[ "$JSON_RC" -eq 0 ]] || fail "config set after dry-run exit code $JSON_RC"
+jq_assert '.applied == true and .value == 12' "config set after dry-run envelope"
+run_json --json config
+jq_assert '.data.probe_concurrency == 12' "config set after dry-run persisted"
 run_json --json config set probe_concurrency 99
 [[ "$JSON_RC" -eq 2 ]] || fail "config invalid value exit code $JSON_RC"
 

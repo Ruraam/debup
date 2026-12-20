@@ -133,6 +133,7 @@ MSG_REMOVE_TRACK_SUCCESS="Seguimiento de %s detenido"
 MSG_APT_PURGING="Purgando %s..."
 MSG_APT_PURGE_SUCCESS="%s purgado correctamente"
 MSG_APT_PURGE_FAIL="Error al purgar %s"
+MSG_DRY_CONFIG_SET="[Dry-run] probe_concurrency se establecería en %s; configuración sin cambios"
 
 MSG_USAGE_PIN="Uso: debup pin <paquete>"
 MSG_DRY_PIN="[Dry-run] Fijaría %s"

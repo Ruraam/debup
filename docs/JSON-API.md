@@ -71,6 +71,14 @@ Every applied or failed transaction appends one JSON-Lines entry to
 `/var/lib/debup/history.jsonl` (`id, time, action, package, repo,
 source, old_version, new_version, success, error`).
 
+`--dry-run` never applies: on `install|remove|upgrade --apply <id>` it
+only loads the plan to validate the id, emits the apply envelope with
+`applied:false` and `dry_run:true`, runs no APT re-simulation, makes no
+system change and keeps the plan applicable. An unknown id is refused
+with `code:"plan_not_found"` and exit 1. On `config set` it validates
+the value exactly like a real set but writes nothing; the envelope
+reports `applied:false`, `dry_run:true` and the requested `value`.
+
 ## Search result fields
 
 ```json
