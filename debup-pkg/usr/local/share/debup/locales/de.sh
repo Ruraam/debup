@@ -133,6 +133,7 @@ MSG_REMOVE_TRACK_SUCCESS="Verfolgung von %s beendet"
 MSG_APT_PURGING="%s wird bereinigt..."
 MSG_APT_PURGE_SUCCESS="%s erfolgreich bereinigt"
 MSG_APT_PURGE_FAIL="Bereinigung von %s fehlgeschlagen"
+MSG_DRY_CONFIG_SET="[Dry-run] probe_concurrency würde auf %s gesetzt; Konfiguration unverändert"
 
 MSG_USAGE_PIN="Verwendung: debup pin <paket>"
 MSG_DRY_PIN="[Dry-run] Würde %s pinnen"

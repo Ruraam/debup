@@ -133,6 +133,7 @@ MSG_REMOVE_TRACK_SUCCESS="Stopped tracking %s"
 MSG_APT_PURGING="Purging %s..."
 MSG_APT_PURGE_SUCCESS="Successfully purged %s"
 MSG_APT_PURGE_FAIL="Failed to purge %s"
+MSG_DRY_CONFIG_SET="[Dry-run] probe_concurrency would be set to %s; configuration unchanged"
 
 MSG_USAGE_PIN="Usage: debup pin <package>"
 MSG_DRY_PIN="[Dry-run] Would pin %s"

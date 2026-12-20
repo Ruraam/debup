@@ -2721,11 +2721,26 @@ debup_tx_install_json() {
     if [[ -n "$apply_id" ]]; then
         [[ -z "$target" ]] || { debup_tx_error_envelope "install" "apply" "--apply takes a transaction id, not a target" "usage"; return 2; }
         TXN_ID="$apply_id"
+        local plan_package="" plan_from="" plan_to=""
+        if [[ "$DRY_RUN" == "true" ]]; then
+            debup_tx_load_plan "$apply_id" || {
+                debup_tx_error_envelope "install" "apply" "${TXN_ERROR:-transaction plan not found}" "${TXN_ERROR_CODE:-plan_not_found}"
+                return 1
+            }
+            plan_package="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
+            plan_from="$(jq -r '.version_from // empty' <<< "$TXN_PLAN_JSON")"
+            plan_to="$(jq -r '.version_to // empty' <<< "$TXN_PLAN_JSON")"
+            jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" \
+                --arg package "$plan_package" --arg from "$plan_from" --arg to "$plan_to" \
+                '{schema: $schema, command: "install", action: "apply", applied: false, dry_run: true, transaction_id: $transaction_id,
+                  package: $package, version_from: (if $from == "" then null else $from end),
+                  version_to: (if $to == "" then null else $to end), errors: [], complete: true}'
+            return 0
+        fi
         debup_tx_apply_install_plan "$apply_id" || {
             debup_tx_error_envelope "install" "apply" "${TXN_ERROR:-transaction apply failed}" "${TXN_ERROR_CODE:-internal}"
             return 1
         }
-        local plan_package="" plan_from="" plan_to=""
         plan_package="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
         plan_from="$(jq -r '.version_from // empty' <<< "$TXN_PLAN_JSON")"
         plan_to="$(jq -r '.version_to // empty' <<< "$TXN_PLAN_JSON")"
@@ -2902,11 +2917,21 @@ debup_tx_remove_json() {
     if [[ -n "$apply_id" ]]; then
         [[ -z "$target" ]] || { debup_tx_error_envelope "remove" "apply" "--apply takes a transaction id, not a package" "usage"; return 2; }
         TXN_ID="$apply_id"
+        local plan_package=""
+        if [[ "$DRY_RUN" == "true" ]]; then
+            debup_tx_load_plan "$apply_id" || {
+                debup_tx_error_envelope "remove" "apply" "${TXN_ERROR:-transaction plan not found}" "${TXN_ERROR_CODE:-plan_not_found}"
+                return 1
+            }
+            plan_package="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
+            jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" --arg package "$plan_package" \
+                '{schema: $schema, command: "remove", action: "apply", applied: false, dry_run: true, transaction_id: $transaction_id, package: $package, errors: [], complete: true}'
+            return 0
+        fi
         debup_tx_apply_remove_plan "$apply_id" || {
             debup_tx_error_envelope "remove" "apply" "${TXN_ERROR:-transaction apply failed}" "${TXN_ERROR_CODE:-internal}"
             return 1
         }
-        local plan_package=""
         plan_package="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
         jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" --arg package "$plan_package" \
             '{schema: $schema, command: "remove", action: "apply", applied: true, transaction_id: $transaction_id, package: $package, errors: [], complete: true}'
@@ -3067,6 +3092,15 @@ debup_tx_upgrade_json() {
     fi
     if [[ -n "$apply_id" ]]; then
         TXN_ID="$apply_id"
+        if [[ "$DRY_RUN" == "true" ]]; then
+            debup_tx_load_plan "$apply_id" || {
+                debup_tx_error_envelope "upgrade" "apply" "${TXN_ERROR:-transaction plan not found}" "${TXN_ERROR_CODE:-plan_not_found}"
+                return 1
+            }
+            jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" \
+                '{schema: $schema, command: "upgrade", action: "apply", applied: false, dry_run: true, transaction_id: $transaction_id, errors: [], complete: true}'
+            return 0
+        fi
         debup_tx_apply_upgrade_plan "$apply_id" || {
             debup_tx_error_envelope "upgrade" "apply" "${TXN_ERROR:-transaction apply failed}" "${TXN_ERROR_CODE:-internal}"
             return 1
@@ -3324,6 +3358,9 @@ debup_config_set_concurrency() {
     if [[ "$value" -lt 1 || "$value" -gt 16 ]]; then
         return 2
     fi
+    if [[ "$DRY_RUN" == "true" ]]; then
+        return 0
+    fi
     debup_config_write_concurrency "$value" || return 1
     DEBUP_PROBE_CONCURRENCY="$value"
     return 0
@@ -3339,6 +3376,10 @@ debup_config_cmd() {
             echo -e "${RED}Invalid probe_concurrency value: ${3} (expected 1-16)${NC}" >&2
             return 2
         }
+        if [[ "$DRY_RUN" == "true" ]]; then
+            printf "${YELLOW}${MSG_DRY_CONFIG_SET:-[Dry-run] probe_concurrency would be set to %s; configuration unchanged}${NC}\n" "$3"
+            return 0
+        fi
         printf 'probe_concurrency=%s\n' "$DEBUP_PROBE_CONCURRENCY"
         return 0
     fi
@@ -3377,6 +3418,11 @@ debup_config_json_cmd() {
                 '{schema: $schema, command: "config", applied: false, errors: [{source: "usage", message: ($value + " is not a valid probe_concurrency (expected 1-16)")}], complete: false}'
             return 2
         }
+        if [[ "$DRY_RUN" == "true" ]]; then
+            jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson value "$3" \
+                '{schema: $schema, command: "config", action: "set", key: "probe_concurrency", value: $value, applied: false, dry_run: true, errors: [], complete: true}'
+            return 0
+        fi
         jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson value "$DEBUP_PROBE_CONCURRENCY" \
             '{schema: $schema, command: "config", action: "set", key: "probe_concurrency", value: $value, applied: true, errors: [], complete: true}'
         return 0
