@@ -745,7 +745,7 @@ install_apt_package() {
         return 0
     fi
 
-    if ! apt_plan=$($ELEVATE env LC_ALL=C apt-get --simulate install "$target" 2>&1); then
+    if ! apt_plan=$(env LC_ALL=C apt-get --simulate install "$target" 2>&1); then
         echo -e "${RED}✖ APT could not resolve the requested package transaction; installation aborted.${NC}" >&2
         printf '%s\n' "$apt_plan" >&2
         return 1
@@ -1105,7 +1105,7 @@ check_and_update() {
     fi
 
     local apt_plan
-    if ! apt_plan=$($ELEVATE env LC_ALL=C apt-get --simulate install "$tmp_deb" 2>&1); then
+    if ! apt_plan=$(env LC_ALL=C apt-get --simulate install "$tmp_deb" 2>&1); then
         echo -e "${RED}✖ APT could not resolve the requested package transaction; installation aborted.${NC}" >&2
         printf '%s\n' "$apt_plan" >&2
         rm -f -- "$tmp_deb"
@@ -2968,7 +2968,7 @@ debup_tx_build_github_install_plan() {
     fi
     debup_tx_event "simulating"
     local apt_plan=""
-    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate install "$staged_tmp" 2>&1)"; then
+    if ! apt_plan="$(env LC_ALL=C apt-get --simulate install "$staged_tmp" 2>&1)"; then
         TXN_ERROR="APT could not resolve the requested package transaction"
         TXN_ERROR_CODE="simulation_failed"
         rm -f -- "$staged_tmp"
@@ -3036,7 +3036,7 @@ debup_tx_build_apt_install_plan() {
     old_version="$(debup_json_installed_version "$target")"
     debup_tx_event "simulating"
     local apt_plan=""
-    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate install "$target" 2>&1)"; then
+    if ! apt_plan="$(env LC_ALL=C apt-get --simulate install "$target" 2>&1)"; then
         TXN_ERROR="APT could not resolve the requested package transaction"
         TXN_ERROR_CODE="simulation_failed"
         return 1
@@ -3121,13 +3121,13 @@ debup_tx_apply_install_plan() {
             TXN_ERROR_CODE="validation_failed"
             return 1
         fi
-        if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate install "$staged" 2>&1)"; then
+        if ! apt_plan="$(env LC_ALL=C apt-get --simulate install "$staged" 2>&1)"; then
             TXN_ERROR="APT could not re-simulate the planned transaction"
             TXN_ERROR_CODE="plan_stale"
             return 1
         fi
     else
-        if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate install "$package_name" 2>&1)"; then
+        if ! apt_plan="$(env LC_ALL=C apt-get --simulate install "$package_name" 2>&1)"; then
             TXN_ERROR="APT could not re-simulate the planned transaction"
             TXN_ERROR_CODE="plan_stale"
             return 1
@@ -3172,6 +3172,14 @@ debup_tx_apply_install_plan() {
         debup_history_log "install" "$package_name" "$repo" "$source_to" "$version_from" "" "false" "apt_install_failed"
         return 1
     fi
+    local final_version=""
+    final_version="$(debup_json_installed_version "$package_name")"
+    if [[ -n "$version_to" && "$final_version" != "$version_to" ]]; then
+        TXN_ERROR="postcondition failed: expected $package_name $version_to, found ${final_version:-not installed}"
+        TXN_ERROR_CODE="postcondition_failed"
+        debup_history_log "install" "$package_name" "$repo" "$source_to" "$version_from" "$final_version" "false" "postcondition_failed"
+        return 1
+    fi
     debup_tx_event "recording"
     if [[ "$source_to" == "github" && -n "$repo" ]]; then
         if ! debup_track_repo_update "$package_name" "$repo"; then
@@ -3197,11 +3205,9 @@ debup_tx_apply_install_plan() {
             fi
         fi
     fi
-    local final_version=""
-    final_version="$(debup_json_installed_version "$package_name")"
     local history_action="install"
     [[ -n "$version_from" ]] && history_action="update"
-    debup_history_log "$history_action" "$package_name" "$repo" "$source_to" "$version_from" "${final_version:-$version_to}" "true" ""
+    debup_history_log "$history_action" "$package_name" "$repo" "$source_to" "$version_from" "$final_version" "true" ""
     debup_tx_delete_plan "$txn_id"
     debup_tx_event "done"
 }
@@ -3333,7 +3339,7 @@ debup_remove_simulate() {
     REMOVE_PROTECTED_HITS=""
     REMOVE_ERROR=""
     REMOVE_ERROR_CODE=""
-    if ! REMOVE_APT_PLAN="$($ELEVATE env LC_ALL=C apt-get --simulate purge -y --auto-remove "$target" 2>&1)"; then
+    if ! REMOVE_APT_PLAN="$(env LC_ALL=C apt-get --simulate purge -y --auto-remove "$target" 2>&1)"; then
         REMOVE_ERROR="APT could not resolve the requested removal"
         REMOVE_ERROR_CODE="simulation_failed"
         return 1
@@ -3408,7 +3414,7 @@ debup_tx_apply_remove_plan() {
         return 1
     fi
     local apt_plan=""
-    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate purge -y --auto-remove "$package_name" 2>&1)"; then
+    if ! apt_plan="$(env LC_ALL=C apt-get --simulate purge -y --auto-remove "$package_name" 2>&1)"; then
         TXN_ERROR="APT could not re-simulate the planned removal"
         TXN_ERROR_CODE="plan_stale"
         return 1
@@ -3451,6 +3457,14 @@ debup_tx_apply_remove_plan() {
         TXN_ERROR="APT removal failed"
         TXN_ERROR_CODE="apt_remove_failed"
         debup_history_log "remove" "$package_name" "$repo" "" "$version_from" "" "false" "apt_purge_failed"
+        return 1
+    fi
+    local remaining_version=""
+    remaining_version="$(debup_json_installed_version "$package_name")"
+    if [[ -n "$remaining_version" ]]; then
+        TXN_ERROR="postcondition failed: $package_name is still installed at $remaining_version"
+        TXN_ERROR_CODE="postcondition_failed"
+        debup_history_log "remove" "$package_name" "$repo" "" "$version_from" "" "false" "postcondition_failed"
         return 1
     fi
     debup_tx_event "recording"
@@ -3544,7 +3558,7 @@ debup_tx_build_upgrade_plan() {
     TXN_ID="$(debup_tx_new_id)"
     debup_tx_event "resolving"
     local apt_plan=""
-    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate dist-upgrade 2>&1)"; then
+    if ! apt_plan="$(env LC_ALL=C apt-get --simulate dist-upgrade 2>&1)"; then
         TXN_ERROR="APT could not simulate the system upgrade"
         TXN_ERROR_CODE="simulation_failed"
         return 1
@@ -3699,7 +3713,7 @@ debup_tx_apply_upgrade_plan() {
     if [[ "$apt_phase_complete" != "true" ]]; then
         debup_tx_event "verifying"
         local apt_plan=""
-        if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate dist-upgrade 2>&1)"; then
+        if ! apt_plan="$(env LC_ALL=C apt-get --simulate dist-upgrade 2>&1)"; then
             TXN_ERROR="APT could not re-simulate the system upgrade"
             TXN_ERROR_CODE="plan_stale"
             return 1
@@ -4653,7 +4667,7 @@ case "$1" in
             printf "${YELLOW}%b${NC}\n" "$MSG_DRY_APT_UPGRADE"
         else
             apt_upgrade_plan=""
-            if ! apt_upgrade_plan=$($ELEVATE env LC_ALL=C apt-get --simulate dist-upgrade 2>&1); then
+            if ! apt_upgrade_plan=$(env LC_ALL=C apt-get --simulate dist-upgrade 2>&1); then
                 echo -e "${RED}✖ APT could not simulate the system upgrade; no APT changes were made.${NC}" >&2
                 printf '%s\n' "$apt_upgrade_plan" >&2
                 apt_upgrade_failed=1
