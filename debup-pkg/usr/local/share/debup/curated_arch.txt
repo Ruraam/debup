@@ -1,46 +1,74 @@
 activitywatch	amd64 arm64
+age-plugin-yubikey	amd64 arm64
+agentero	amd64 arm64
 ali	amd64 arm64 armhf i386
 antares	amd64 arm64
 appimagelauncher	amd64 armhf arm64
 arcmd	amd64 arm64
 arduino-cli	amd64 arm64 armhf i386
 argonaut	amd64 arm64
+arttime	all
 aster-mail	amd64 arm64
 asyar	amd64 arm64
 atmos	amd64 arm64
+audiveris	amd64
 authelia	amd64 arm64 armhf
 aws-sso-cli	amd64 arm64
+azcopy	amd64 arm64
 bat	amd64 arm64 armhf
 bazelisk	amd64 arm64
+bearer	amd64 arm64
 beekeeper-studio	amd64 arm64
 belphegor	amd64 arm64
+bencher	amd64 arm64
 beszel-agent	amd64 arm64
+betaflight	amd64
 biopass	amd64 arm64
 bk	amd64 arm64
 bkt	amd64 arm64
 bleachbit	all
+bluej	amd64 arm64
 bottom	amd64 armhf arm64
 bruno	amd64 arm64
 carapace-bin	amd64 arm64 i386
+cbirds	amd64 arm64
+cc-switch	amd64 arm64
+cf8-cli	amd64 arm64
 changie	amd64 arm64 i386
+chdig	amd64 arm64
 cherrystudio	amd64 arm64
+chess-tui	amd64
 chezmoi	amd64 arm64 armhf i386
+chglog	amd64 arm64
 chisel	amd64 arm64 armhf i386
 chunker-electron	amd64 arm64
 circleci	amd64 arm64
 civo	amd64 arm64 armhf i386
+ckan	amd64
 clamav	amd64 arm64
+clash-nyanpasu	amd64 arm64
+clash-verge	amd64 arm64
+clementine	amd64 arm64
 cloudflared	amd64 arm64 armhf
+clypra	amd64 arm64
+cnpg	amd64 arm64
+cockatrice	amd64
 code-server	amd64 arm64
+codepilot	amd64 arm64
 codium	amd64 arm64 armhf
+compozy	amd64 arm64
 conan	amd64 arm64
 conftest	amd64 arm64
+cookcli	amd64 arm64
 cosign	amd64 arm64 armhf
+crabz	amd64
+crawley	amd64 arm64
 croc	amd64 arm64 armhf i386
 crossmacro	amd64 arm64
 cw-tail	amd64 arm64
 d2	amd64 arm64
 dash-beam	amd64 arm64
+ddosify	amd64 arm64
 debup	all
 deck	amd64 arm64
 deckcraft	amd64 arm64
@@ -53,17 +81,22 @@ dive	amd64 arm64
 dnscontrol	amd64 arm64
 dool	all
 dorion	amd64 arm64
+dsc	amd64 arm64
 duf	amd64 arm64 armhf
 earthly	amd64 arm64
+easytier-gui	amd64 arm64
 editorconfig-checker	amd64 arm64 i386
 edrlab.thoriumreader	amd64 arm64
+elasticvue	amd64
 electerm	amd64 arm64
 electron-mail	amd64 arm64
 elio	amd64 arm64
 emby-server	amd64 arm64 armhf
 ente	amd64 arm64
+envio	amd64 arm64
 equibop	amd64 arm64
 escrcpy	amd64 arm64
+exoscale-cli	amd64 arm64
 f2	amd64 arm64 i386
 fastly	amd64 arm64 i386
 faugus-launcher	all
@@ -72,6 +105,7 @@ feishin	amd64 arm64
 ferdium	amd64 arm64
 figma-linux	amd64 arm64
 flameshot	amd64 arm64
+flectar-mail	amd64 arm64
 flowkeeper	amd64 arm64
 folia-major	amd64 arm64
 fortio	amd64 arm64
@@ -80,17 +114,23 @@ freeshow	amd64 arm64
 freetube	amd64 arm64
 freeze	amd64 arm64 armhf
 fresh-editor	amd64 arm64
+fselect	amd64
 fzf	amd64 arm64 armhf
 g	amd64 arm64 armhf
 ganttproject	amd64 arm64 armhf
 gb-studio	amd64 arm64
 gcm	amd64 arm64
+gcsfuse	amd64 arm64
+geo-libre-desktop	amd64
 getnf	amd64 arm64 armhf i386
+ggshield	amd64 arm64
 gh	amd64 arm64
+gh-ost	amd64 arm64
 git-bug	amd64 arm64 armhf
 git-delta	amd64 arm64 armhf
 git-spice	amd64 arm64
 git-town	amd64 arm64
+gitify	amd64
 gitsign	amd64 arm64
 gk	amd64 arm64 armhf
 globalprotect-openconnect	amd64 arm64
@@ -101,28 +141,35 @@ gopass	amd64 arm64 armhf
 gopeed	amd64 arm64
 goreleaser	amd64 arm64 armhf i386
 goreleaser-pro	amd64 arm64 armhf i386
+goto	amd64 arm64
 grant	amd64 arm64
 granted	amd64 arm64 i386
 gridcoinresearch-qt	amd64 arm64 armhf
 gridcraft	amd64 arm64
 grpcurl	amd64 arm64
 grype	amd64 arm64
+gtree	amd64 arm64
 hcloud-cli	amd64 arm64
 headscale	amd64 arm64
 helium-bin	amd64 arm64
 helm-docs	amd64 arm64
 helmwave	amd64 arm64
 hexyl	amd64 arm64 armhf i386
+hmcl	amd64 arm64
 html2markdown	amd64 arm64 i386
 httptoolkit	amd64 arm64
+hu-la	amd64
 hubble.md	amd64 arm64
 hugo	amd64 arm64
 hyper	amd64 arm64
 hyperfine	amd64 i386 arm64 armhf
+iamb	amd64 arm64
 ig	amd64 arm64
 imgo	amd64 arm64
+iphone-control	amd64 arm64
 iptvnator	amd64 arm64 armhf
 jello	amd64 arm64
+jsign	all
 json-log-viewer	amd64 arm64 armhf i386
 jtk	amd64 arm64
 jump	amd64 arm64
@@ -131,6 +178,7 @@ kafkactl	amd64 arm64 i386
 kando	amd64 arm64
 kanri	amd64 arm64 armhf
 keymapper	amd64 arm64
+kingfisher	amd64 arm64
 koncentro	amd64 arm64
 konvert	amd64 arm64
 koodo-reader	amd64 arm64
@@ -138,84 +186,122 @@ kpt	amd64 arm64
 kse	all
 ktea	amd64 arm64 armhf
 kubecolor	amd64 arm64 i386
+kubefwd	amd64 arm64
 kubescape	amd64 arm64
+kun-gui	amd64 arm64
 lap	amd64 arm64
+lapce	amd64 arm64
 lazyjournal	amd64 arm64
 lazymake	amd64 arm64
 lefthook	amd64 arm64
 legcord	amd64 arm64
+lfk	amd64 arm64
 libation	amd64 arm64
 linwood-butterfly	amd64 arm64
 litefin	amd64
 litestream	amd64 arm64 armhf
 lla	amd64 arm64 i386
+lobehub-desktop	amd64
 logcli	amd64 arm64
+logisim-evolution	amd64
 lotion	amd64 arm64
 lsd	amd64 arm64
 ludo	amd64 armhf
 lutris	amd64 arm64 armhf
+mailcraft	amd64 arm64
 mango-disk	amd64 arm64
 markra	amd64 arm64
+mcat	amd64 arm64
 mdsilo	amd64 arm64
 mdview	amd64 arm64
 mergerfs	amd64 arm64
 midori	amd64 arm64
 migrate	amd64 arm64
 miller	amd64 arm64 armhf i386
+mimirtool	amd64 arm64
 min	amd64 arm64 armhf
 miniflux	amd64 arm64 armhf
 minigalaxy	amd64 arm64 armhf
 minikube	amd64 arm64 armhf
 mockoon	amd64 arm64
+modelsdev	amd64 arm64
 modrinth-app	amd64 arm64
+mongodb-atlas-cli	amd64 arm64
 mongodb-mongosh	amd64 arm64
 moosync	amd64 arm64
 mornye	amd64 arm64
 motrix	amd64 arm64 armhf
+mq-run	amd64 arm64
+mqtt-cli	amd64 arm64
 mqttui	amd64 arm64
 mqttx	amd64 arm64
 mucommander	amd64 arm64
 mullvad-vpn	amd64 arm64
 multi-gitter	amd64 arm64 armhf i386
+music-player	amd64 arm64
 musicplayerplus	amd64 arm64 armhf
 musikcube	amd64 arm64
+nancy	amd64 arm64
+nanomuse-desktop	amd64 arm64
 naps2	amd64 arm64
 natscli	amd64 arm64 i386
 navidrome	amd64 arm64 armhf
+ncursys	amd64
 neo-htop	amd64 arm64
 net.downloadhelper.coapp	amd64 arm64
 netbird	amd64 arm64
+netcatty	amd64
 netwatch	amd64 arm64
+network-doctor	amd64 arm64
+newrelic-cli	amd64 arm64
 nexis	amd64 arm64
 nextpad-plus-plus	amd64 arm64
+nidooffice	amd64 arm64
+nsc	amd64 arm64
 numbat	amd64 arm64 armhf
 oasdiff	amd64 arm64
 obs-cli	amd64 arm64 armhf
 omnidiff	amd64 arm64
+open-codesign	amd64
+open-idea	amd64 arm64
 open-science	amd64 arm64
 open-video-downloader	amd64 arm64
+open-webui	amd64 arm64
 openbao	amd64 arm64
 opencode	amd64 arm64
 opencomic	amd64 arm64
 opendeck	amd64 arm64
 openknowledge	amd64 arm64
 osquery	amd64 arm64
+ossia-score	amd64
 ov	amd64 arm64 armhf
+ox	amd64
 oxipng	amd64 arm64
 oxker	amd64 arm64 armhf
+packemon	amd64 arm64
 pandoc	amd64 arm64
 pastel	amd64 arm64 armhf i386
 pay-respects	amd64 arm64 armhf i386
+pbgopy	amd64 arm64
 pdfcraft	amd64 arm64
 pgcenter	amd64 arm64
 pgschema	amd64 arm64
 photocraft	amd64 arm64
+pi-desktop	amd64 arm64
 picgo	amd64 arm64
 plakar	amd64 arm64
+plexo	amd64 arm64
 plow	amd64 arm64
+pomo	amd64 arm64
 privacy-notes	amd64 arm64
+procdump	amd64 arm64
+project-graph	amd64
+proxelar	amd64 arm64
+prqlc	amd64 arm64
 pscale	amd64 arm64 armhf i386
 pulsar	amd64 arm64
+pvetui	amd64 arm64
+python3-tartube	all
 q	amd64 arm64
 qrcp	amd64 arm64 armhf i386
 r-clone-manager	amd64 arm64
@@ -223,7 +309,9 @@ rabbitmqadmin	amd64 arm64
 rage	amd64 arm64 armhf
 raindrop.io	amd64 arm64
 rapid-raw	amd64 arm64
+rare	amd64 arm64
 rat-commander	amd64 arm64 armhf
+raven-reader	amd64 arm64
 rclone	amd64 arm64 armhf
 rclone-ui	amd64 arm64
 readest	amd64 arm64
@@ -233,36 +321,56 @@ rescuezilla	all
 revdiff	amd64 arm64
 rigtop	amd64 arm64
 rioterm	amd64 arm64
+rmux	amd64 arm64
+rote	amd64 arm64
 rpi-imager	amd64 arm64
+rscode	amd64 arm64
+rtk	amd64 arm64
 rtop	amd64 arm64
+run-kit	amd64
+runjs	amd64 arm64
+runme	amd64 arm64
+rust-anything	amd64 arm64
 rustdesk	amd64 armhf arm64
 rustnet-monitor	amd64 arm64 armhf
 sad	amd64 arm64
 safeeyes	all
+scala-cli	amd64 arm64
 scaleway-cli	amd64 arm64 i386
+sealos	amd64 arm64
+self-host	amd64 arm64
 sendworm	amd64 arm64
 serial-studio-pro	amd64 arm64
 sesh	amd64 arm64 i386
+shell2http	amd64 arm64
 simplenote	amd64 armhf
 simplex	amd64 arm64
+siteone-crawler-static	amd64 arm64
 siyuan	amd64 arm64
 skeema	amd64 arm64
 skim	amd64 arm64
 skrin	amd64 arm64
 sleek	amd64 arm64
 snitch	amd64 arm64 armhf
+sofka	amd64 arm64
 sokuji	amd64 arm64
+solidcraft	amd64 arm64
 solo-md	amd64 arm64
 sops	amd64 arm64
+sourcegit	amd64 arm64
 spotube	amd64 arm64
 sq	amd64 arm64
+ssh-vault	amd64 arm64
 sshpilot	amd64 arm64
+sshs	amd64 arm64
+sst	amd64 arm64
 standard-notes	amd64 arm64
 starcal3	amd64 arm64 armhf
 steam-rom-manager	amd64 arm64
 steampipe	amd64 arm64
 step-cli	amd64 arm64 armhf i386
 stgit	amd64 arm64 i386
+streamtube	amd64
 stretchly	amd64 arm64
 stripe	amd64 arm64
 sttr	amd64 arm64 i386
@@ -280,41 +388,61 @@ tagspaces	amd64 arm64
 tailcat	amd64 arm64 armhf
 task	amd64 arm64 armhf i386
 taskmonitor	amd64 arm64
+tauri-tavern	amd64 arm64
 tbls	amd64 arm64
 tcping	amd64 arm64
 teams-for-linux	amd64 arm64 armhf
+tele	amd64 arm64
 tenv	amd64 arm64 armhf i386
 termscp	amd64 arm64
 terramate	amd64 arm64 i386
+testkube	amd64 arm64
 textus	amd64 arm64
 tidgi	amd64 arm64
 tinygo	amd64 arm64 armhf
+tirith	amd64
+toney	amd64 arm64
 topgrade	amd64 arm64 armhf
 treesheets	amd64 arm64
 tribler	amd64 arm64
 trilium	amd64 arm64
 trivy	amd64 arm64 armhf
+try-rs	amd64
+tssh	amd64 arm64
+tufw	amd64 arm64
 turbojedi	amd64 arm64
+turbowarp-desktop	amd64 arm64
 tusk	amd64 arm64 i386
 twintaillauncher	amd64 arm64
 ulauncher	amd64 arm64 armhf
 ulpm	all
 uniclipboard	amd64 arm64
+upcloud-cli	amd64 arm64
+updatecli	amd64 arm64
+updo	amd64 arm64
+upterm	amd64 arm64
 uraam	all
+v2rayn	amd64 arm64
 vacuumtube	amd64 arm64
 vector	amd64 arm64 armhf
+vectorcraft	amd64 arm64
 veracrypt	amd64 arm64 i386
 veracrypt-console	amd64 arm64 i386
 vesktop	amd64 arm64
 vibe	amd64 arm64
 vieb	amd64 arm64
+vikunja-desktop	amd64
 vivid	amd64 arm64 armhf
+vortix	amd64 arm64
 watchexec-cli	amd64 arm64
 waveterm	amd64 arm64
 wealthfolio	amd64 arm64
+weasis	amd64 arm64
 webcord	amd64 arm64 armhf
+wifitui	amd64 arm64
 windscribe	amd64 arm64
 witr	amd64 arm64
+woodpecker-cli	amd64
 wordcraft	amd64 arm64
 wtp	amd64 arm64
 xcaddy	amd64 arm64 armhf
@@ -327,5 +455,6 @@ yazi	amd64 arm64
 youtube-music	amd64 arm64
 youtube-music-desktop-app	amd64 arm64
 zapfast	amd64 arm64
+zero-claw	amd64
 zettlr	amd64 arm64
 zoxide	amd64 arm64 armhf i386
