@@ -55,6 +55,11 @@ else
 fi
 FAKE
 
+cat > "$TEST_DIR/fakebin/sudo" <<'FAKE'
+#!/usr/bin/env bash
+exec "$@"
+FAKE
+
 cat > "$TEST_DIR/fakebin/dpkg" <<'FAKE'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "--audit" ]]; then
@@ -293,6 +298,7 @@ OUT_FILE="$TEST_DIR/out.json"
 ERR_FILE="$TEST_DIR/err.txt"
 # The plan-directory override is only honoured in explicit test mode.
 DEBUP_TEST_MODE=1
+DEBUP_LOCK_FILE="$TEST_DIR/debup.lock"
 
 reset_cache() {
     rm -rf -- "$TEST_DIR/home/.cache"
@@ -313,6 +319,7 @@ run_cli() {
         FAKE_APT_ORPHAN_MARKER="${FAKE_APT_ORPHAN_MARKER:-}" FAKE_APT_SIMULATE_FAIL="${FAKE_APT_SIMULATE_FAIL:-}" \
         FAKE_APT_FAIL="${FAKE_APT_FAIL:-}" ROOTFS="${ROOTFS:-}" DEBUP_TEST_MODE="${DEBUP_TEST_MODE:-}" \
         FAKE_HELD_PACKAGES="${FAKE_HELD_PACKAGES:-}" FAKE_BAD_TAG="${FAKE_BAD_TAG:-}" \
+        DEBUP_LOCK_FILE="${DEBUP_LOCK_FILE:-}" DEBUP_LOCK_TIMEOUT="${DEBUP_LOCK_TIMEOUT:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" < "$stdin_file"
     CLI_RC=$?
     set -e
@@ -1079,6 +1086,27 @@ jq_assert '.errors[0].code == "plan_partially_applied" and (.errors[0].message |
 [[ -f "$TEST_DIR/plans/$partial_main.json" && -f "$TEST_DIR/plans/${partial_subs[0]}.json" ]] || fail "cancel of a started upgrade deleted files"
 rewrite_plan "$partial_main" '.apt_phase_complete = false'
 run_json --json plan --cancel "$partial_main"
+
+# --- one mutation lock, bounded wait, reads stay free --------------------------------
+run_json --json remove termscp
+lock_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+(
+    flock -x 9
+    sleep 4
+) 9>>"$DEBUP_LOCK_FILE" &
+lock_holder=$!
+sleep 0.3
+DEBUP_LOCK_TIMEOUT=1
+run_json --json config set probe_concurrency 9
+[[ "$JSON_RC" -eq 1 ]] || fail "locked mutation exit code $JSON_RC"
+jq_assert '.errors[0].code == "lock_timeout"' "locked mutation envelope"
+[[ "$(stat -c %a "$DEBUP_LOCK_FILE")" == "600" ]] || fail "lock file mode is not 0600"
+run_json --json stats
+[[ "$JSON_RC" -eq 0 ]] || fail "read was blocked by the mutation lock"
+wait "$lock_holder"
+DEBUP_LOCK_TIMEOUT=""
+run_json --json remove --apply "$lock_plan"
+[[ "$JSON_RC" -eq 0 ]] || fail "apply after lock release exit code $JSON_RC"
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"
