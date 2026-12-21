@@ -124,16 +124,30 @@ version_of() {
         *) return 1 ;;
     esac
 }
+state_version() {
+    local name="$1" overridden=""
+    if [[ -n "${FAKE_DPKG_REMOVED:-}" ]] && grep -qxF -- "$name" "$FAKE_DPKG_REMOVED" 2>/dev/null; then
+        return 1
+    fi
+    if [[ -n "${FAKE_DPKG_VERSIONS:-}" ]]; then
+        overridden="$(awk -F= -v n="$name" '$1 == n { print $2; exit }' "$FAKE_DPKG_VERSIONS" 2>/dev/null)"
+        if [[ -n "$overridden" ]]; then
+            printf '%s\n' "$overridden"
+            return 0
+        fi
+    fi
+    version_of "$name"
+}
 status=0
 for name in "${names[@]}"; do
     if [[ "$format" == *'${Package}'* ]]; then
-        if ver="$(version_of "$name")"; then
+        if ver="$(state_version "$name")"; then
             printf '%s\t%s\n' "$name" "$ver"
         else
             status=1
         fi
     else
-        if ver="$(version_of "$name")"; then
+        if ver="$(state_version "$name")"; then
             printf '%s\n' "$ver"
         else
             status=1
@@ -196,6 +210,36 @@ if [[ " $* " == *" purge "* ]]; then
     fi
     for p in $purged; do
         printf '%s\n' "$p" >> "${APT_PURGED_LOG:-/dev/null}"
+        [[ -z "${FAKE_DPKG_REMOVED:-}" ]] || printf '%s\n' "$p" >> "$FAKE_DPKG_REMOVED"
+        if [[ -n "${FAKE_DPKG_VERSIONS:-}" ]]; then
+            sed -i "/^${p}=/d" "$FAKE_DPKG_VERSIONS"
+        fi
+    done
+fi
+if [[ " $* " == *" install "* ]]; then
+    for a in "$@"; do
+        case "$a" in
+            -*|install) ;;
+            *.deb)
+                if [[ -f "$a" ]]; then
+                    pkg="$(/usr/bin/dpkg-deb -f "$a" Package 2>/dev/null)"
+                    ver="$(/usr/bin/dpkg-deb -f "$a" Version 2>/dev/null)"
+                    if [[ -n "$pkg" ]]; then
+                        [[ -z "${FAKE_DPKG_VERSIONS:-}" || -z "$ver" ]] || printf '%s=%s\n' "$pkg" "$ver" >> "$FAKE_DPKG_VERSIONS"
+                        if [[ -n "${FAKE_DPKG_REMOVED:-}" ]]; then
+                            grep -vxF -- "$pkg" "$FAKE_DPKG_REMOVED" > "$FAKE_DPKG_REMOVED.tmp" 2>/dev/null || true
+                            mv -f -- "$FAKE_DPKG_REMOVED.tmp" "$FAKE_DPKG_REMOVED"
+                        fi
+                    fi
+                fi
+                ;;
+            *)
+                if [[ -n "${FAKE_DPKG_REMOVED:-}" ]]; then
+                    grep -vxF -- "$a" "$FAKE_DPKG_REMOVED" > "$FAKE_DPKG_REMOVED.tmp" 2>/dev/null || true
+                    mv -f -- "$FAKE_DPKG_REMOVED.tmp" "$FAKE_DPKG_REMOVED"
+                fi
+                ;;
+        esac
     done
 fi
 if [[ " $* " == *" autoremove "* ]]; then
@@ -301,6 +345,11 @@ ERR_FILE="$TEST_DIR/err.txt"
 # The plan-directory override is only honoured in explicit test mode.
 DEBUP_TEST_MODE=1
 DEBUP_LOCK_FILE="$TEST_DIR/debup.lock"
+FAKE_DPKG_REMOVED="$TEST_DIR/dpkg-removed"
+FAKE_DPKG_VERSIONS="$TEST_DIR/dpkg-versions"
+: > "$FAKE_DPKG_REMOVED"
+: > "$FAKE_DPKG_VERSIONS"
+reset_dpkg_state() { : > "$FAKE_DPKG_REMOVED"; : > "$FAKE_DPKG_VERSIONS"; }
 
 reset_cache() {
     rm -rf -- "$TEST_DIR/home/.cache"
@@ -324,6 +373,7 @@ run_cli() {
         FAKE_HELD_PACKAGES="${FAKE_HELD_PACKAGES:-}" FAKE_BAD_TAG="${FAKE_BAD_TAG:-}" \
         DEBUP_LOCK_FILE="${DEBUP_LOCK_FILE:-}" DEBUP_LOCK_TIMEOUT="${DEBUP_LOCK_TIMEOUT:-}" \
         HOSTILE_MARKER="${HOSTILE_MARKER:-}" FAKE_APTMARK_FAIL="${FAKE_APTMARK_FAIL:-}" \
+        FAKE_DPKG_REMOVED="${FAKE_DPKG_REMOVED:-}" FAKE_DPKG_VERSIONS="${FAKE_DPKG_VERSIONS:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" < "$stdin_file"
     CLI_RC=$?
     set -e
@@ -649,6 +699,7 @@ update_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
 run_json --json install --apply "$update_id"
 [[ "$JSON_RC" -eq 0 ]] || fail "update apply exit code $JSON_RC"
 
+reset_dpkg_state
 # --- global upgrade plan/apply ------------------------------------------------------------
 run_json --json upgrade
 [[ "$JSON_RC" -eq 0 ]] || fail "upgrade plan exit code $JSON_RC"
@@ -666,6 +717,7 @@ run_json --json upgrade --apply "$upgrade_id"
 [[ "$JSON_RC" -eq 0 ]] || fail "upgrade apply exit code $JSON_RC"
 grep -q 'dist-upgrade -y' "$TEST_DIR/apt.log" || grep -q 'dist-upgrade' "$TEST_DIR/apt.log" || fail "upgrade apply did not run dist-upgrade"
 
+reset_dpkg_state
 # --- plan schema, provenance and permissions -------------------------------------------
 run_json --json install fastfetch
 apt_plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
@@ -783,6 +835,7 @@ run_json --json plan --cancel "$apt_plan_id"
 run_json --json plan --cancel "$gh_plan_id"
 run_json --json plan --cancel "$schema_upgrade_id"
 
+reset_dpkg_state
 # --- holds are respected everywhere and tracking follows the repo ---------------------
 FAKE_HELD_PACKAGES="termscp"
 apt_before="$(count_lines "$TEST_DIR/apt.log")"
@@ -840,6 +893,7 @@ grep -qx 'termscp|veeso/termscp' "$TEST_DIR/etc/debup/sources.list" || fail "tra
 jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.package == "termscp" and .repo == "veeso/termscp"' >/dev/null || fail "tracking move was not journaled"
 
 # Same move through the JSON apply, reported in the envelope.
+reset_dpkg_state
 sed -i 's#^termscp|veeso/termscp$#termscp|oldowner/termscp#' "$TEST_DIR/etc/debup/sources.list"
 run_json --json install veeso/termscp
 json_track_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
@@ -850,6 +904,7 @@ grep -qx 'termscp|veeso/termscp' "$TEST_DIR/etc/debup/sources.list" || fail "JSO
 jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.package == "termscp" and .repo == "veeso/termscp"' >/dev/null || fail "JSON tracking move was not journaled"
 
 # Same repository: no tracking change.
+reset_dpkg_state
 run_json --json install veeso/termscp
 same_repo_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
 run_json --json install --apply "$same_repo_plan"
@@ -1011,12 +1066,14 @@ fi
 jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.action == "remove" and .success == true' >/dev/null || fail "text remove history entry missing"
 
 # A failed purge is reported as a failure.
+reset_dpkg_state
 FAKE_APT_FAIL=1
 run_text /dev/null remove --yes termscp
 [[ "$TEXT_RC" -ne 0 ]] || fail "text remove reported success after a failed purge"
 jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.action == "remove" and .success == false' >/dev/null || fail "failed text remove history entry missing"
 FAKE_APT_FAIL=""
 
+reset_dpkg_state
 # --- upgrade completeness, resume and recursive cancel -------------------------------
 rewrite_plan() {
     local id="$1" filter="$2"
@@ -1053,7 +1110,7 @@ resume_first="${resume_subs[0]}"
 resume_second="${resume_subs[1]}"
 resume_second_pkg="$(jq -r '.package' "$TEST_DIR/plans/$resume_second.json")"
 cp "$TEST_DIR/plans/$resume_second.json" "$TEST_DIR/resume-second-backup.json"
-rewrite_plan "$resume_second" '.simulate_sha256 = ("0" * 64)'
+rewrite_plan "$resume_second" '.version_from = "0.0.0"'
 dist_before="$(awk 'index($0, "--no-remove dist-upgrade") { n++ } END { print n + 0 }' "$TEST_DIR/apt.log")"
 run_json --json upgrade --apply "$resume_main"
 [[ "$JSON_RC" -eq 1 ]] || fail "interrupted upgrade apply exit code $JSON_RC"
@@ -1064,12 +1121,16 @@ jq -e '.apt_phase_complete == true and (.applied_subplans | length) == 1' "$TEST
 [[ "$(awk 'index($0, "--no-remove dist-upgrade") { n++ } END { print n + 0 }' "$TEST_DIR/apt.log")" -eq $((dist_before + 1)) ]] || fail "dist-upgrade count after interruption"
 cp "$TEST_DIR/resume-second-backup.json" "$TEST_DIR/plans/$resume_second.json"
 chmod 600 "$TEST_DIR/plans/$resume_second.json"
+# Isolate the resume behaviour from package-state changes made by the
+# first, deliberately interrupted apply.
+reset_dpkg_state
 run_json --json upgrade --apply "$resume_main"
 [[ "$JSON_RC" -eq 0 ]] || fail "upgrade resume exit code $JSON_RC"
 [[ ! -e "$TEST_DIR/plans/$resume_main.json" ]] || fail "completed resumed upgrade kept the main plan"
 [[ ! -e "$TEST_DIR/plans/$resume_second.json" ]] || fail "completed resumed upgrade kept the second subplan"
 [[ "$(awk 'index($0, "--no-remove dist-upgrade") { n++ } END { print n + 0 }' "$TEST_DIR/apt.log")" -eq $((dist_before + 1)) ]] || fail "resume ran dist-upgrade again"
 
+reset_dpkg_state
 run_json --json upgrade
 cancel_main="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
 mapfile -t cancel_subs < <(jq -r '.subplans[]' "$TEST_DIR/plans/$cancel_main.json")
@@ -1081,6 +1142,7 @@ for sub_id in "${cancel_subs[@]}"; do
 done
 [[ ! -e "$TEST_DIR/plans/$cancel_main.json" ]] || fail "cancel left the main plan"
 
+reset_dpkg_state
 run_json --json upgrade
 partial_main="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
 mapfile -t partial_subs < <(jq -r '.subplans[]' "$TEST_DIR/plans/$partial_main.json")
@@ -1092,6 +1154,7 @@ jq_assert '.errors[0].code == "plan_partially_applied" and (.errors[0].message |
 rewrite_plan "$partial_main" '.apt_phase_complete = false'
 run_json --json plan --cancel "$partial_main"
 
+reset_dpkg_state
 # --- one mutation lock, bounded wait, reads stay free --------------------------------
 run_json --json remove termscp
 lock_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
@@ -1113,6 +1176,7 @@ DEBUP_LOCK_TIMEOUT=""
 run_json --json remove --apply "$lock_plan"
 [[ "$JSON_RC" -eq 0 ]] || fail "apply after lock release exit code $JSON_RC"
 
+reset_dpkg_state
 # --- unprivileged reads, trusted sourcing, locale and PATH ------------- -------------
 rm -rf "$TEST_DIR/etc/debup"
 run_text /dev/null help
@@ -1159,6 +1223,7 @@ DEBUP_TEST_MODE=1
 TEST_PATH_OVERRIDE=""
 unset HOSTILE_MARKER
 
+reset_dpkg_state
 # --- honest text exit codes and summaries --------------------------------------------
 FAKE_APTMARK_FAIL=1
 run_text /dev/null pin termscp
@@ -1185,6 +1250,31 @@ run_text "$text_stdin" upgrade
 grep -q '1 canceled' "$OUT_FILE" || fail "mixed upgrade did not count the cancellation"
 grep -q '1 failed' "$OUT_FILE" || fail "mixed upgrade did not count the failure"
 FAKE_403_REPO=""
+
+# --- apply postconditions and unelevated simulations ---------------------------------
+if grep -q '\$ELEVATE env LC_ALL=C apt-get --simulate' "$DBP_COPY"; then
+    fail "an APT simulation still goes through ELEVATE"
+fi
+
+reset_dpkg_state
+run_json --json install fastfetch
+post_install_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json install --apply "$post_install_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "install postcondition exit code $JSON_RC"
+jq_assert '.errors[0].code == "postcondition_failed" and (.errors[0].message | contains("expected fastfetch"))' "install postcondition envelope"
+[[ -f "$TEST_DIR/plans/$post_install_id.json" ]] || fail "failed install postcondition deleted the plan"
+jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.success == false and .error == "postcondition_failed"' >/dev/null || fail "install postcondition failure was not journaled"
+
+reset_dpkg_state
+run_json --json remove termscp
+post_remove_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+FAKE_DPKG_REMOVED="/dev/null"
+run_json --json remove --apply "$post_remove_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "remove postcondition exit code $JSON_RC"
+jq_assert '.errors[0].code == "postcondition_failed" and (.errors[0].message | contains("still installed"))' "remove postcondition envelope"
+[[ -f "$TEST_DIR/plans/$post_remove_id.json" ]] || fail "failed remove postcondition deleted the plan"
+jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.success == false and .error == "postcondition_failed"' >/dev/null || fail "remove postcondition failure was not journaled"
+FAKE_DPKG_REMOVED="$TEST_DIR/dpkg-removed"
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"

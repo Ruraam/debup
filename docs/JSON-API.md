@@ -58,7 +58,13 @@ exists, staged file checksum and metadata still match, the installed
 version is still `version_from`, and a fresh APT simulation hashes
 to the planned fingerprint. Protected/denylisted targets and victims
 and APT holds are checked again at apply time. Any drift is refused
-with `code:"plan_stale"` and no changes. Applied plans are consumed
+with `code:"plan_stale"` and no changes. APT simulations never run
+through the elevation helper. Before reporting success, apply checks
+its postconditions: an install must end at the plan's `version_to`, a
+remove must leave the package absent, and an upgrade relies on each
+subplan's install postcondition. A mismatch is
+`code:"postcondition_failed"` with `applied:false`, `complete:false`,
+a failed history entry and the plan kept for inspection. Applied plans are consumed
 (deleted); failed applies keep the plan for inspection. Plans expire
 after 24 hours (pruned when a new plan is written and by `doctor`;
 loading an expired plan refuses with `code:"plan_expired"`), and a
