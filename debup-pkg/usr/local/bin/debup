@@ -298,6 +298,33 @@ atomic_replace_sources() {
     fi
 }
 
+# Point an existing tracking entry at the repository that just (re)installed
+# the package. Sets TRACK_OLD_REPO/TRACK_NEW_REPO/TRACK_CHANGED.
+TRACK_OLD_REPO=""
+TRACK_NEW_REPO=""
+TRACK_CHANGED=false
+debup_track_repo_update() {
+    local pkg="$1" new_repo="$2"
+    TRACK_OLD_REPO=""
+    TRACK_NEW_REPO=""
+    TRACK_CHANGED=false
+    [[ -n "$pkg" && -n "$new_repo" && -f "$SOURCES_FILE" ]] || return 0
+    TRACK_OLD_REPO="$(awk -F'|' -v package="$pkg" '$1 == package { print $2; exit }' "$SOURCES_FILE")"
+    [[ -n "$TRACK_OLD_REPO" ]] || return 0
+    [[ "$TRACK_OLD_REPO" != "$new_repo" ]] || return 0
+    local tmp=""
+    tmp="$(mktemp "${TEMP_DIR}/debup-track.XXXXXX")" || return 1
+    if ! awk -F'|' -v package="$pkg" -v repo="$new_repo" 'BEGIN { OFS = "|" } $1 == package { $2 = repo } { print }' "$SOURCES_FILE" > "$tmp" ||
+       ! atomic_replace_sources "$tmp"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+    rm -f -- "$tmp"
+    TRACK_NEW_REPO="$new_repo"
+    TRACK_CHANGED=true
+    return 0
+}
+
 if ! ARCH=$(dpkg --print-architecture 2>/dev/null) || [ -z "$ARCH" ]; then
     echo -e "${RED}✖ Unable to determine the system architecture with dpkg.${NC}" >&2
     exit 1
@@ -644,6 +671,16 @@ install_apt_package() {
         printf "${RED}✖ %b${NC}\n" "$(printf "$MSG_INVALID_PACKAGE_NAME" "$target")" >&2
         return 1
     fi
+    local hold_rc=1
+    if debup_package_is_held "$target"; then hold_rc=0; else hold_rc=$?; fi
+    if [[ "$hold_rc" -eq 0 ]]; then
+        printf "${YELLOW}%b${NC}\n" "$(printf "${MSG_PACKAGE_HELD:-Package %s is held; run 'debup unpin %s' first.}" "$target" "$target")"
+        return 1
+    fi
+    if [[ "$hold_rc" -eq 2 ]]; then
+        echo -e "${RED}✖ Unable to verify APT package holds; installation aborted.${NC}" >&2
+        return 1
+    fi
 
     if [ "$DRY_RUN" = "true" ]; then
         printf "${YELLOW}%b${NC}\n" "$(printf "$MSG_DRY_APT_INSTALL" "$target")"
@@ -684,9 +721,15 @@ check_and_update() {
     local EXPECTED_RELEASE_ID="${4:-}"
     local EXPECTED_ASSET="${5:-}"
 
-    if [ -n "$PKG_NAME" ] && apt-mark showhold 2>/dev/null | grep -qx "$PKG_NAME"; then
-        printf "${YELLOW}%b${NC}\n" "$(printf "$MSG_PINNED_SKIPPED" "${CYAN}${PKG_NAME}${NC}")"
+    local hold_rc=1
+    if debup_package_is_held "$PKG_NAME"; then hold_rc=0; else hold_rc=$?; fi
+    if [[ "$hold_rc" -eq 0 ]]; then
+        printf "${YELLOW}%b${NC}\n" "$(printf "${MSG_PACKAGE_HELD:-Package %s is held; run 'debup unpin %s' first.}" "${CYAN}${PKG_NAME}${NC}" "${CYAN}${PKG_NAME}${NC}")"
         return 2
+    fi
+    if [[ "$hold_rc" -eq 2 ]]; then
+        echo -e "${RED}✖ Unable to verify APT package holds; installation aborted.${NC}" >&2
+        return 1
     fi
 
     local api_url
@@ -1023,30 +1066,39 @@ check_and_update() {
         echo -e "${BLUE}---------------------------------------${NC}"
         printf "${GREEN}%b${NC}\n\n" "$(printf "$MSG_SUCCESS_INSTALLED" "${PKG_NAME}" "${latest_tag}")"
 
-        if [ -n "$PKG_NAME" ] && ! awk -F'|' -v package="$PKG_NAME" '$1 == package { found = 1 } END { exit !found }' "$SOURCES_FILE"; then
-            local tmp_sources
-            tmp_sources=$(mktemp "${TEMP_DIR}/sources.XXXXXX") || {
-                echo -e "${RED}✖ Failed to create a source-list staging file.${NC}" >&2
-                return 1
-            }
-
-            if ! cat "$SOURCES_FILE" > "$tmp_sources"; then
-                rm -f -- "$tmp_sources"
-                echo -e "${RED}✖ Failed to read the existing source list.${NC}" >&2
-                return 1
-            fi
-            if ! printf '%s|%s\n' "$PKG_NAME" "$repo_path" >> "$tmp_sources"; then
-                rm -f -- "$tmp_sources"
-                echo -e "${RED}✖ Failed to stage the package tracking entry.${NC}" >&2
-                return 1
-            fi
-            if ! atomic_replace_sources "$tmp_sources"; then
-                rm -f -- "$tmp_sources"
-                echo -e "${RED}✖ Package installed, but its update tracking entry could not be saved.${NC}" >&2
+        if [ -n "$PKG_NAME" ]; then
+            if ! debup_track_repo_update "$PKG_NAME" "$repo_path"; then
+                echo -e "${RED}✖ Package installed, but its update tracking entry could not be updated.${NC}" >&2
                 debup_history_log "install" "$PKG_NAME" "$repo_path" "github" "$history_old_version" "$DEB_VALIDATED_VERSION" "false" "tracking_failed"
                 return 1
             fi
-            rm -f -- "$tmp_sources"
+            if [ -z "$TRACK_OLD_REPO" ]; then
+                local tmp_sources
+                tmp_sources=$(mktemp "${TEMP_DIR}/sources.XXXXXX") || {
+                    echo -e "${RED}✖ Failed to create a source-list staging file.${NC}" >&2
+                    return 1
+                }
+
+                if ! cat "$SOURCES_FILE" > "$tmp_sources"; then
+                    rm -f -- "$tmp_sources"
+                    echo -e "${RED}✖ Failed to read the existing source list.${NC}" >&2
+                    return 1
+                fi
+                if ! printf '%s|%s\n' "$PKG_NAME" "$repo_path" >> "$tmp_sources"; then
+                    rm -f -- "$tmp_sources"
+                    echo -e "${RED}✖ Failed to stage the package tracking entry.${NC}" >&2
+                    return 1
+                fi
+                if ! atomic_replace_sources "$tmp_sources"; then
+                    rm -f -- "$tmp_sources"
+                    echo -e "${RED}✖ Package installed, but its update tracking entry could not be saved.${NC}" >&2
+                    debup_history_log "install" "$PKG_NAME" "$repo_path" "github" "$history_old_version" "$DEB_VALIDATED_VERSION" "false" "tracking_failed"
+                    return 1
+                fi
+                rm -f -- "$tmp_sources"
+            elif [ "$TRACK_CHANGED" = "true" ]; then
+                printf "${GREEN}%b${NC}\n" "$(printf "${MSG_TRACKING_REPO_CHANGED:-Tracking %s moved from %s to %s}" "$PKG_NAME" "$TRACK_OLD_REPO" "$repo_path")"
+            fi
         fi
         local history_action="install"
         [[ -n "$history_old_version" ]] && history_action="update"
@@ -2545,6 +2597,14 @@ debup_tx_validate_plan() {
             while IFS= read -r sub_id; do
                 [[ "$sub_id" =~ ^[A-Za-z0-9-]{8,80}$ ]] || { debup_tx_invalid_plan "invalid subplan id '$sub_id'"; return 1; }
             done < <(jq -r '.subplans[]' <<< "$plan")
+            if ! jq -e '(.held_skipped // []) | type == "array"' >/dev/null 2>&1 <<< "$plan"; then
+                debup_tx_invalid_plan "held_skipped must be an array"
+                return 1
+            fi
+            local held_name=""
+            while IFS= read -r held_name; do
+                debup_valid_package_name "$held_name" || { debup_tx_invalid_plan "held_skipped contains invalid package '$held_name'"; return 1; }
+            done < <(jq -r '.held_skipped[]?' <<< "$plan")
             ;;
         *)
             debup_tx_invalid_plan "unknown action '$action'"
@@ -2698,6 +2758,20 @@ debup_tx_build_github_install_plan() {
         return 1
     fi
     local deb_pkg="$DEB_VALIDATED_PACKAGE" deb_version="$DEB_VALIDATED_VERSION"
+    local hold_rc=1
+    if debup_package_is_held "$deb_pkg"; then hold_rc=0; else hold_rc=$?; fi
+    if [[ "$hold_rc" -eq 0 ]]; then
+        TXN_ERROR="package $deb_pkg is held; unpin it first"
+        TXN_ERROR_CODE="package_held"
+        rm -f -- "$staged_tmp"
+        return 1
+    fi
+    if [[ "$hold_rc" -eq 2 ]]; then
+        TXN_ERROR="unable to verify APT package holds"
+        TXN_ERROR_CODE="hold_check_failed"
+        rm -f -- "$staged_tmp"
+        return 1
+    fi
     local remote_ver=""
     remote_ver="$(normalize_gh_tag "$latest_tag")"
     if ! deb_version_matches_release_floor "$deb_version" "$remote_ver"; then
@@ -2782,6 +2856,18 @@ debup_tx_build_apt_install_plan() {
         TXN_ERROR_CODE="invalid_target"
         return 1
     fi
+    local hold_rc=1
+    if debup_package_is_held "$target"; then hold_rc=0; else hold_rc=$?; fi
+    if [[ "$hold_rc" -eq 0 ]]; then
+        TXN_ERROR="package $target is held; unpin it first"
+        TXN_ERROR_CODE="package_held"
+        return 1
+    fi
+    if [[ "$hold_rc" -eq 2 ]]; then
+        TXN_ERROR="unable to verify APT package holds"
+        TXN_ERROR_CODE="hold_check_failed"
+        return 1
+    fi
     TXN_ID="$(debup_tx_new_id)"
     debup_tx_event "resolving"
     local old_version=""
@@ -2832,6 +2918,9 @@ debup_tx_apply_install_plan() {
     TXN_ID="$txn_id"
     TXN_ERROR=""
     TXN_ERROR_CODE=""
+    TXN_REPO_FROM=""
+    TXN_REPO_TO=""
+    TXN_REPO_CHANGED=false
     debup_tx_load_plan "$txn_id" "install" || { TXN_ERROR="${TXN_ERROR:-transaction plan not found}"; TXN_ERROR_CODE="${TXN_ERROR_CODE:-plan_not_found}"; return 1; }
     debup_tx_event "verifying"
     local package_name="" repo="" version_from="" version_to="" deb_sha="" expected_pkg=""
@@ -2923,7 +3012,16 @@ debup_tx_apply_install_plan() {
     fi
     debup_tx_event "recording"
     if [[ "$source_to" == "github" && -n "$repo" ]]; then
-        if ! awk -F'|' -v package="$package_name" '$1 == package { found = 1 } END { exit !found }' "$SOURCES_FILE" 2>/dev/null; then
+        if ! debup_track_repo_update "$package_name" "$repo"; then
+            TXN_ERROR="package installed, but its update tracking entry could not be updated"
+            TXN_ERROR_CODE="tracking_failed"
+            debup_history_log "install" "$package_name" "$repo" "$source_to" "$version_from" "$version_to" "false" "tracking_failed"
+            return 1
+        fi
+        TXN_REPO_FROM="$TRACK_OLD_REPO"
+        TXN_REPO_TO="$repo"
+        TXN_REPO_CHANGED="$TRACK_CHANGED"
+        if [[ -z "$TRACK_OLD_REPO" ]]; then
             local tmp_sources=""
             tmp_sources="$(mktemp "${TEMP_DIR}/debup-tx-sources.XXXXXX")"
             if cat "$SOURCES_FILE" > "$tmp_sources" 2>/dev/null && printf '%s|%s\n' "$package_name" "$repo" >> "$tmp_sources" && atomic_replace_sources "$tmp_sources"; then
@@ -3004,9 +3102,14 @@ debup_tx_install_json() {
         plan_to="$(jq -r '.version_to // empty' <<< "$TXN_PLAN_JSON")"
         jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" \
             --arg package "$plan_package" --arg from "$plan_from" --arg to "$plan_to" \
+            --arg repo_from "${TXN_REPO_FROM:-}" --arg repo_to "${TXN_REPO_TO:-}" \
+            --argjson repo_updated "${TXN_REPO_CHANGED:-false}" \
             '{schema: $schema, command: "install", action: "apply", applied: true, transaction_id: $transaction_id,
               package: $package, version_from: (if $from == "" then null else $from end),
-              version_to: (if $to == "" then null else $to end), errors: [], complete: true}'
+              version_to: (if $to == "" then null else $to end),
+              repo_from: (if $repo_from == "" then null else $repo_from end),
+              repo_to: (if $repo_to == "" then null else $repo_to end),
+              repo_updated: $repo_updated, errors: [], complete: true}'
         return 0
     fi
     if [[ -z "$target" ]]; then
@@ -3293,6 +3396,7 @@ debup_tx_build_upgrade_plan() {
     apt_simulate_sha="$(debup_tx_fingerprint "$apt_plan" "upgrade")"
     local saved_txn_id="$TXN_ID"
     local -a subplan_ids=()
+    local -a held_skipped=()
     local sub_errors=""
     if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
         local pkg="" repo=""
@@ -3302,6 +3406,17 @@ debup_tx_build_upgrade_plan() {
             local inst_version=""
             inst_version="$(debup_json_installed_version "$pkg")"
             [[ -n "$inst_version" ]] || continue
+            local hold_rc=1
+            if debup_package_is_held "$pkg"; then hold_rc=0; else hold_rc=$?; fi
+            if [[ "$hold_rc" -eq 2 ]]; then
+                TXN_ERROR="unable to verify APT package holds"
+                TXN_ERROR_CODE="hold_check_failed"
+                return 1
+            fi
+            if [[ "$hold_rc" -eq 0 ]]; then
+                held_skipped+=("$pkg")
+                continue
+            fi
             local err_file="" release_json="" fetch_status=0
             err_file="$(mktemp "${TEMP_DIR}/debup-tx-fetch.XXXXXX")"
             release_json="$(fetch_github_api "repos/${repo}/releases/latest" 15 2>"$err_file")" || fetch_status=$?
@@ -3332,12 +3447,14 @@ debup_tx_build_upgrade_plan() {
     fingerprint="$(debup_tx_fingerprint "$apt_simulate_sha" "$(printf '%s\n' "${subplan_ids[@]}")")"
     TXN_PLAN_JSON="$(jq -cn --arg transaction_id "$TXN_ID" --arg simulate_sha256 "$apt_simulate_sha" \
         --arg fingerprint "$fingerprint" --argjson subplans "$(printf '%s\n' "${subplan_ids[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')" \
+        --argjson held_skipped "$(printf '%s\n' "${held_skipped[@]}" | jq -R -s -c 'split("\n") | map(select(length > 0))')" \
         --argjson complete "$(json_bool "$complete")" --arg sub_errors "$sub_errors" \
         '{transaction_id: $transaction_id, action: "upgrade", package: null, repo: null,
           source_from: "installed", source_to: "apt+github",
           version_from: null, version_to: null, tag: null, asset: null, deb_sha256: null,
           simulate_sha256: $simulate_sha256, fingerprint: $fingerprint,
-          expected_package: null, subplans: $subplans, subplan_errors: $sub_errors, complete: $complete}')"
+          expected_package: null, subplans: $subplans, held_skipped: $held_skipped,
+          subplan_errors: $sub_errors, complete: $complete}')"
     debup_tx_write_plan "$TXN_PLAN_JSON" || { TXN_ERROR="unable to persist the transaction plan"; TXN_ERROR_CODE="internal"; return 1; }
     debup_tx_event "plan_ready"
     [[ "$complete" == "true" ]]
@@ -4277,6 +4394,19 @@ case "$1" in
             exit 0
         fi
 
+        upgrade_held_list=""
+        if ! upgrade_held_list="$(apt-mark showhold 2>/dev/null)"; then
+            echo -e "${RED}✖ Unable to verify APT package holds; upgrade aborted.${NC}" >&2
+            exit 1
+        fi
+        upgrade_held_count=0
+        if [ -n "$upgrade_held_list" ]; then
+            upgrade_held_count="$(printf '%s\n' "$upgrade_held_list" | awk 'NF { n++ } END { print n + 0 }')"
+        fi
+        if [ "$upgrade_held_count" -gt 0 ]; then
+            printf "${YELLOW}%b${NC}\n" "$(printf "${MSG_UPGRADE_HELD_IGNORED:-Skipped %s held package(s): %s}" "$upgrade_held_count" "$(printf '%s' "$upgrade_held_list" | paste -sd ', ' -)")"
+        fi
+
         updated_count=0
         total_count=0
         failed_count=0
@@ -4284,6 +4414,9 @@ case "$1" in
         while IFS='|' read -u 3 -r pkg repo || [ -n "$pkg" ]; do
             [[ "$pkg" =~ ^#.* ]] && continue
             [ -z "$pkg" ] && continue
+            if grep -qxF -- "$pkg" <<< "$upgrade_held_list"; then
+                continue
+            fi
             total_count=$((total_count + 1))
 
             check_and_update "$repo" "$pkg" "$ASSUME_YES"
@@ -4305,7 +4438,7 @@ case "$1" in
             else
                 printf "${GREEN}%b${NC}\n" "$(printf "$MSG_UPGRADE_SUMMARY" "$updated_count" "$total_count")"
             fi
-        else
+        elif [ "$upgrade_held_count" -eq 0 ]; then
             printf "${GREEN}%b${NC}\n" "$(printf "$MSG_ALL_UP_TO_DATE" "$total_count")"
         fi
         if [ "$apt_upgrade_failed" -eq 1 ] || [ "$failed_count" -gt 0 ]; then
