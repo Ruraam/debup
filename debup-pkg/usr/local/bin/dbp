@@ -823,6 +823,7 @@ check_and_update() {
     if [[ -n "$CATALOG_IDENTITY_EXPECTED" ]]; then
         deb_expected_package="$CATALOG_IDENTITY_EXPECTED"
     fi
+    local variant_package="${CATALOG_PACKAGE:-$CATALOG_IDENTITY_PACKAGE}"
 
     if [[ -n "$EXPECTED_RELEASE_ID" ]]; then
         if [[ ! "$EXPECTED_RELEASE_ID" =~ ^[1-9][0-9]*$ ]]; then
@@ -921,10 +922,11 @@ check_and_update() {
         fi
         chosen_deb="$EXPECTED_ASSET"
     else
-        chosen_deb=$(select_compatible_deb_asset "$compat_debs" "$DISTRO_PREF") || {
-            echo -e "${RED}✖ No safe compatible Debian asset could be selected.${NC}" >&2
+        if ! select_variant_deb_asset "$compat_debs" "$DISTRO_PREF" "$repo_path" "$variant_package" "$catalog_file"; then
+            printf "${RED}✖ %s (%s)${NC}\n" "$VARIANT_ASSET_ERROR" "$VARIANT_ASSET_ERROR_CODE" >&2
             return 1
-        }
+        fi
+        chosen_deb="$VARIANT_ASSET"
     fi
 
 
@@ -1265,6 +1267,7 @@ debup_search() {
     local -a candidate_expected_packages=()
     local -a candidate_catalog_packages=()
     local -A seen_repos=()
+    local -A seen_catalog=()
     local catalog_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
     local catalog_entries=""
     local catalog_error_file="${TEMP_DIR}/catalog-search.err"
@@ -1284,12 +1287,13 @@ debup_search() {
         fi
     fi
 
-    local catalog_repo catalog_package catalog_expected_package repo_key
+    local catalog_repo catalog_package catalog_expected_package repo_key catalog_key
     while IFS='|' read -r catalog_repo catalog_package catalog_expected_package; do
         [ -n "$catalog_repo" ] || continue
-        repo_key="${catalog_repo,,}"
-        [ -n "${seen_repos[$repo_key]+present}" ] && continue
-        seen_repos[$repo_key]=1
+        catalog_key="${catalog_repo,,}|${catalog_package,,}"
+        [ -n "${seen_catalog[$catalog_key]+present}" ] && continue
+        seen_catalog[$catalog_key]=1
+        seen_repos["${catalog_repo,,}"]=1
         candidate_repos+=("$catalog_repo")
         candidate_stars+=("-")
         candidate_descs+=("Curated package: $catalog_package")
@@ -1397,7 +1401,15 @@ debup_search() {
             release_tag=$(jq -r '.tag_name' <<< "$check_release")
             deb_assets=$(jq -r '.assets[]? | select(.name | type == "string") | .name | select(test("\\.deb$"; "i"))' <<< "$check_release")
             compatible_debs=$(filter_compatible_debs "$deb_assets")
-            chosen_asset=$(select_compatible_deb_asset "$compatible_debs" "$DISTRO_PREF") || chosen_asset=""
+            chosen_asset=""
+            if [[ -n "$compatible_debs" ]]; then
+                if ! select_variant_deb_asset "$compatible_debs" "$DISTRO_PREF" "$candidate_repo" "$candidate_catalog_package" "$catalog_file"; then
+                    printf " ${YELLOW}⚠ %s (%s): %s${NC}\n" "$candidate_repo" "$VARIANT_ASSET_ERROR_CODE" "$VARIANT_ASSET_ERROR" >&2
+                    release_check_failed=$((release_check_failed + 1))
+                    continue
+                fi
+                chosen_asset="$VARIANT_ASSET"
+            fi
             if [ -n "$chosen_asset" ] && ! validate_release_asset_selection "$check_release" "$release_id" "$chosen_asset"; then
                 chosen_asset=""
                 release_check_failed=$((release_check_failed + 1))
@@ -1829,6 +1841,8 @@ debup_json_emit() {
     SEARCH_EMITTED=$(( ${SEARCH_EMITTED:-0} + 1 ))
     local entry_json=""
     local protected_arg="false"
+    local expected_package="${14:-}"
+    local catalog_package="${15:-}"
     case "${11}" in
         true|false) protected_arg="${11}" ;;
         *) protected_arg="null" ;;
@@ -1838,13 +1852,16 @@ debup_json_emit() {
         --argjson compatible "$(json_bool "$8")" --argjson size_bytes "$(json_number_or_null "$9")" \
         --arg state "${10}" --argjson protected "$protected_arg" \
         --argjson actions "${12}" --argjson limitations "${13}" \
+        --arg expected_package "$expected_package" --arg catalog_package "$catalog_package" \
         '{name: $name, description: $description, source: $source,
           repo: (if $repo == "" then null else $repo end),
           version_available: (if $version_available == "" then null else $version_available end),
           version_installed: (if $version_installed == "" then null else $version_installed end),
           architecture: (if $architecture == "" then null else $architecture end),
           compatible: $compatible, size_bytes: $size_bytes, state: $state,
-          protected: $protected, actions: $actions, limitations: $limitations}')"
+          protected: $protected, actions: $actions, limitations: $limitations,
+          expected_package: (if $expected_package == "" then null else $expected_package end),
+          catalog_package: (if $catalog_package == "" then null else $catalog_package end)}')"
     if [[ "$SEARCH_STREAM" == "true" ]]; then
         jq -cn --argjson entry "$entry_json" '{event: "entry", entry: $entry}'
     else
@@ -2013,7 +2030,7 @@ debup_search_json() {
                     [[ -z "$avail" ]] && limits='["candidate_unavailable"]'
                     debup_json_emit "$apt_name" "${apt_search_desc[$apt_name]:-}" "apt" "" "$avail" "$inst" \
                         "${apt_show_arch[$apt_name]:-$system_arch}" "$compat" "${apt_show_size[$apt_name]:-}" \
-                        "$JSON_STATE" "$prot" "$JSON_ACTIONS" "$limits"
+                        "$JSON_STATE" "$prot" "$JSON_ACTIONS" "$limits" "" ""
                 done
             fi
         fi
@@ -2021,7 +2038,8 @@ debup_search_json() {
 
     if [[ "$src_filter" != "apt" ]]; then
         local -A seen_repos=()
-        local -a cand_repos=() cand_kinds=() cand_expected=() cand_names=() cand_descs=()
+        local -A seen_catalog=()
+        local -a cand_repos=() cand_kinds=() cand_expected=() cand_names=() cand_descs=() cand_catalog=()
         local catalog_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
         local catalog_entries=""
         local catalog_err_file="${TEMP_DIR}/catalog-json.err"
@@ -2041,14 +2059,16 @@ debup_search_json() {
         local cat_repo cat_pkg cat_expected cat_key
         while IFS='|' read -r cat_repo cat_pkg cat_expected; do
             [[ -n "$cat_repo" ]] || continue
-            cat_key="${cat_repo,,}"
-            [[ -n "${seen_repos[$cat_key]+present}" ]] && continue
-            seen_repos["$cat_key"]=1
+            cat_key="${cat_repo,,}|${cat_pkg,,}"
+            [[ -n "${seen_catalog[$cat_key]+present}" ]] && continue
+            seen_catalog["$cat_key"]=1
+            seen_repos["${cat_repo,,}"]=1
             cand_repos+=("$cat_repo")
             cand_kinds+=("catalog")
             cand_expected+=("$cat_expected")
-            cand_names+=("${cat_expected:-$cat_pkg}")
+            cand_names+=("$cat_pkg")
             cand_descs+=("")
+            cand_catalog+=("$cat_pkg")
         done <<< "$catalog_entries"
 
         if [[ "$src_filter" == "all" || "$src_filter" == "github" ]]; then
@@ -2088,6 +2108,7 @@ debup_search_json() {
                         cand_expected+=("")
                         cand_names+=("${repo_name##*/}")
                         cand_descs+=("$(jq -r '.description' <<< "$record")")
+                        cand_catalog+=("")
                     done
                 else
                     debup_json_error "github" "GitHub search returned an invalid response"
@@ -2120,6 +2141,8 @@ debup_search_json() {
             local cand_kind="${cand_kinds[$idx]}"
             local cand_name="${cand_names[$idx]}"
             local cand_desc="${cand_descs[$idx]}"
+            local cand_catalog_package="${cand_catalog[$idx]:-}"
+            local cand_expected_package="${cand_expected[$idx]:-}"
             local err_file2="${pf_dir}/${idx}.err"
             local check_release="" fetch_status=0
             fetch_status="$(cat "${pf_dir}/${idx}.rc" 2>/dev/null)"
@@ -2147,7 +2170,16 @@ debup_search_json() {
             release_tag="$(jq -r '.tag_name' <<< "$check_release")"
             deb_assets="$(jq -r '.assets[]? | select(.name | type == "string") | .name | select(test("\\.deb$"; "i"))' <<< "$check_release")"
             compat_debs="$(filter_compatible_debs "$deb_assets")"
-            chosen="$(select_compatible_deb_asset "$compat_debs" "$DISTRO_PREF")" || chosen=""
+            chosen=""
+            if [[ -n "$compat_debs" ]]; then
+                if ! select_variant_deb_asset "$compat_debs" "$DISTRO_PREF" "$candidate_repo" "$cand_catalog_package" "$catalog_file"; then
+                    complete=false
+                    debup_json_error "$cand_kind" "$VARIANT_ASSET_ERROR ($VARIANT_ASSET_ERROR_CODE)"
+                    [[ -n "$first_error" ]] || first_error="$VARIANT_ASSET_ERROR for $candidate_repo"
+                    continue
+                fi
+                chosen="$VARIANT_ASSET"
+            fi
             if [[ -n "$chosen" ]]; then
                 local release_id=""
                 release_id="$(jq -r '.id' <<< "$check_release")"
@@ -2189,7 +2221,8 @@ debup_search_json() {
                 fi
             fi
             debup_json_emit "$cand_name" "$cand_desc" "$cand_kind" "$candidate_repo" "$avail_version" "$installed_version" \
-                "$(debup_json_arch_of_asset "$chosen")" "true" "$asset_size" "$JSON_STATE" "$prot" "$JSON_ACTIONS" "$limits"
+                "$(debup_json_arch_of_asset "$chosen")" "true" "$asset_size" "$JSON_STATE" "$prot" "$JSON_ACTIONS" "$limits" \
+                "$cand_expected_package" "$cand_catalog_package"
             if [[ "$cand_kind" == "github" ]]; then
                 generic_valid=$((generic_valid + 1))
                 [[ "$generic_valid" -ge 5 ]] && break
@@ -2721,12 +2754,14 @@ debup_tx_validate_plan() {
     fi
     local action="" plan_txn="" package="" repo="" source_from="" source_to=""
     local version_from="" version_to="" simulate_sha="" fingerprint="" deb_sha=""
+    local requested_source=""
     action="$(jq -r '.action // empty' <<< "$plan")"
     plan_txn="$(jq -r '.transaction_id // empty' <<< "$plan")"
     package="$(jq -r '.package // empty' <<< "$plan")"
     repo="$(jq -r '.repo // empty' <<< "$plan")"
     source_from="$(jq -r '.source_from // empty' <<< "$plan")"
     source_to="$(jq -r '.source_to // empty' <<< "$plan")"
+    requested_source="$(jq -r '.requested_source // (if .source_to == "apt" then "apt" else "github" end)' <<< "$plan")"
     version_from="$(jq -r '.version_from // empty' <<< "$plan")"
     version_to="$(jq -r '.version_to // empty' <<< "$plan")"
     simulate_sha="$(jq -r '.simulate_sha256 // empty' <<< "$plan")"
@@ -2759,6 +2794,10 @@ debup_tx_validate_plan() {
             debup_valid_package_name "$package" || { debup_tx_invalid_plan "invalid package name"; return 1; }
             [[ "$source_from" == "none" || "$source_from" == "installed" ]] || { debup_tx_invalid_plan "invalid source_from"; return 1; }
             [[ "$source_to" == "apt" || "$source_to" == "github" ]] || { debup_tx_invalid_plan "invalid source_to"; return 1; }
+            case "${source_to}:${requested_source}" in
+                apt:apt|github:catalog|github:github) ;;
+                *) debup_tx_invalid_plan "requested_source '$requested_source' is inconsistent with source_to '$source_to'"; return 1 ;;
+            esac
             debup_tx_valid_version "$version_from" || { debup_tx_invalid_plan "invalid version_from"; return 1; }
             debup_tx_valid_version "$version_to" || { debup_tx_invalid_plan "invalid version_to"; return 1; }
             if [[ "$source_to" == "github" ]]; then
@@ -2890,7 +2929,15 @@ debup_tx_plan_envelope() {
 }
 
 debup_tx_build_github_install_plan() {
-    local repo_target="$1" expected_pkg="${2:-}" allow_downgrade="${3:-false}" catalog_package="${4:-}"
+    local repo_target="$1" expected_pkg="${2:-}" allow_downgrade="${3:-false}" catalog_package="${4:-}" requested_source="${5:-github}"
+    case "$requested_source" in
+        catalog|github) ;;
+        *)
+            TXN_ERROR="invalid requested source '$requested_source'"
+            TXN_ERROR_CODE="invalid_source"
+            return 1
+            ;;
+    esac
     TXN_ID="$(debup_tx_new_id)"
     debup_tx_event "resolving"
     local tag="" repo_path=""
@@ -2920,6 +2967,7 @@ debup_tx_build_github_install_plan() {
         fi
         [[ -n "$CATALOG_IDENTITY_EXPECTED" ]] && expected_pkg="$CATALOG_IDENTITY_EXPECTED"
     fi
+    local variant_package="${catalog_package:-$CATALOG_IDENTITY_PACKAGE}"
     local api_url="repos/${repo_path}/releases/latest"
     if [[ -n "$tag" ]]; then
         local encoded_tag=""
@@ -2955,7 +3003,15 @@ debup_tx_build_github_install_plan() {
     local deb_assets="" compat_debs="" chosen=""
     deb_assets="$(jq -r '.assets[]? | select(.name | type == "string") | .name | select(test("\\.deb$"; "i"))' <<< "$release_json")"
     compat_debs="$(filter_compatible_debs "$deb_assets")"
-    chosen="$(select_compatible_deb_asset "$compat_debs" "$DISTRO_PREF")" || chosen=""
+    chosen=""
+    if [[ -n "$compat_debs" ]]; then
+        if ! select_variant_deb_asset "$compat_debs" "$DISTRO_PREF" "$repo_path" "$variant_package" "$catalog_file"; then
+            TXN_ERROR="$VARIANT_ASSET_ERROR"
+            TXN_ERROR_CODE="$VARIANT_ASSET_ERROR_CODE"
+            return 1
+        fi
+        chosen="$VARIANT_ASSET"
+    fi
     if [[ -z "$chosen" ]]; then
         TXN_ERROR="No architecture-compatible .deb asset in the latest release of $repo_path"
         TXN_ERROR_CODE="no_compatible_asset"
@@ -3073,8 +3129,9 @@ debup_tx_build_github_install_plan() {
         --arg version_to "$deb_version" --arg tag "$latest_tag" --arg asset "$chosen" \
         --arg deb_sha256 "$deb_sha" --arg simulate_sha256 "$simulate_sha" --arg fingerprint "$fingerprint" \
         --arg expected_package "$expected_pkg" --argjson size_bytes "$(json_number_or_null "$asset_size")" \
+        --arg requested_source "$requested_source" \
         '{transaction_id: $transaction_id, action: "install", package: $package, repo: $repo,
-          source_from: $source_from, source_to: $source_to,
+          source_from: $source_from, source_to: $source_to, requested_source: $requested_source,
           version_from: (if $version_from == "" then null else $version_from end),
           version_to: $version_to, tag: $tag, asset: $asset, deb_sha256: $deb_sha256, size_bytes: $size_bytes,
           simulate_sha256: $simulate_sha256, fingerprint: $fingerprint,
@@ -3085,6 +3142,12 @@ debup_tx_build_github_install_plan() {
 
 debup_tx_build_apt_install_plan() {
     local target="$1"
+    local requested_source="${2:-apt}"
+    if [[ "$requested_source" != "apt" ]]; then
+        TXN_ERROR="invalid requested source '$requested_source' for an APT install"
+        TXN_ERROR_CODE="invalid_source"
+        return 1
+    fi
     if ! debup_valid_package_name "$target"; then
         TXN_ERROR="invalid APT package name: $target"
         TXN_ERROR_CODE="invalid_target"
@@ -3138,7 +3201,7 @@ debup_tx_build_apt_install_plan() {
         --arg source_from "$source_from" --arg version_from "$old_version" --arg version_to "$version_to" \
         --arg simulate_sha256 "$simulate_sha" --arg fingerprint "$fingerprint" \
         '{transaction_id: $transaction_id, action: "install", package: $package, repo: null,
-          source_from: $source_from, source_to: "apt",
+          source_from: $source_from, source_to: "apt", requested_source: "apt",
           version_from: (if $version_from == "" then null else $version_from end),
           version_to: (if $version_to == "" then null else $version_to end),
           tag: null, asset: null, deb_sha256: null,
@@ -3363,10 +3426,40 @@ debup_tx_install_json() {
     fi
     DEBUP_JSON_ERRORS_FILE="$(mktemp "${TEMP_DIR}/debup-tx-errors.XXXXXX")" || return 1
     : > "$DEBUP_JSON_ERRORS_FILE"
-    if [[ "$target" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+(@.+)?$ || "$target" =~ github\.com ]]; then
-        debup_tx_build_github_install_plan "$target" ""
+    local target_source="apt" target_value="$target" target_prefix=""
+    if [[ "$target" == catalog:* ]]; then
+        target_source="catalog"
+        target_value="${target#catalog:}"
+    elif [[ "$target" == apt:* ]]; then
+        target_source="apt"
+        target_value="${target#apt:}"
+    elif [[ "$target" =~ ^[A-Za-z][A-Za-z0-9+.-]*: && "$target" != http://* && "$target" != https://* ]]; then
+        target_prefix="${target%%:*}"
+        rm -f -- "$DEBUP_JSON_ERRORS_FILE"
+        debup_tx_error_envelope "install" "plan" \
+            "$(printf "${MSG_UNKNOWN_SOURCE_PREFIX:-Unknown source prefix '%s'; use catalog:<package> or apt:<package>.}" "$target_prefix")" \
+            "unknown_source_prefix"
+        return 2
+    elif [[ "$target" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+(@.+)?$ || "$target" =~ github\.com ]]; then
+        target_source="github"
+    fi
+
+    local catalog_target_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
+    if [[ "$target_source" == "catalog" ]]; then
+        if [[ -z "$target_value" ]] ||
+           ! catalog_resolve_identity "$catalog_target_file" "" "$target_value" ||
+           [[ -z "$CATALOG_IDENTITY_EXPECTED" ]]; then
+            rm -f -- "$DEBUP_JSON_ERRORS_FILE"
+            debup_tx_error_envelope "install" "plan" \
+                "${CATALOG_IDENTITY_ERROR:-$(printf "${MSG_CATALOG_PACKAGE_NOT_FOUND:-Catalog package not found: %s}" "$target_value")}" \
+                "${CATALOG_IDENTITY_ERROR_CODE:-catalog_package_not_found}"
+            return 1
+        fi
+        debup_tx_build_github_install_plan "$CATALOG_IDENTITY_REPO" "$CATALOG_IDENTITY_EXPECTED" false "$target_value" "catalog"
+    elif [[ "$target_source" == "github" ]]; then
+        debup_tx_build_github_install_plan "$target_value" "" false "" "github"
     else
-        debup_tx_build_apt_install_plan "$target"
+        debup_tx_build_apt_install_plan "$target_value" "apt"
     fi
     local build_rc=$?
     if [[ "$build_rc" -ne 0 ]]; then
@@ -4726,18 +4819,47 @@ case "$1" in
         echo -e "${BLUE}---------------------------------------${NC}"
         [ -z "$TARGET" ] && { echo -e "${YELLOW}${MSG_USAGE_ADD}${NC}"; exit 1; }
 
-        if [[ "$TARGET" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+(@.+)?$ ]] || [[ "$TARGET" =~ github\.com ]]; then
-            check_and_update "$TARGET" "" "$ASSUME_YES"
+        target_source="apt"
+        target_value="$TARGET"
+        target_prefix=""
+        catalog_target_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
+        if [[ "$TARGET" == catalog:* ]]; then
+            target_source="catalog"
+            target_value="${TARGET#catalog:}"
+        elif [[ "$TARGET" == apt:* ]]; then
+            target_source="apt"
+            target_value="${TARGET#apt:}"
+        elif [[ "$TARGET" =~ ^[A-Za-z][A-Za-z0-9+.-]*: && "$TARGET" != http://* && "$TARGET" != https://* ]]; then
+            target_prefix="${TARGET%%:*}"
+            printf "${RED}✖ %s${NC}\n" \
+                "$(printf "${MSG_UNKNOWN_SOURCE_PREFIX:-Unknown source prefix '%s'; use catalog:<package> or apt:<package>.}" "$target_prefix")" >&2
+            exit 1
+        elif [[ "$TARGET" =~ ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+(@.+)?$ ]] || [[ "$TARGET" =~ github\.com ]]; then
+            target_source="github"
+        fi
+
+        if [[ "$target_source" == "catalog" ]]; then
+            if [[ -z "$target_value" ]] ||
+               ! catalog_resolve_identity "$catalog_target_file" "" "$target_value" ||
+               [[ -z "$CATALOG_IDENTITY_EXPECTED" ]]; then
+                printf "${RED}✖ %s${NC}\n" "${CATALOG_IDENTITY_ERROR:-$(printf "${MSG_CATALOG_PACKAGE_NOT_FOUND:-Catalog package not found: %s}" "$target_value")}" >&2
+                exit 1
+            fi
+            printf "${BLUE}::${NC} ${CYAN}%s${NC}\n" \
+                "$(printf "${MSG_CATALOG_TARGET_SELECTED:-Using catalog package %s from %s (Debian identity: %s).}" "$target_value" "$CATALOG_IDENTITY_REPO" "$CATALOG_IDENTITY_EXPECTED")"
+            check_and_update "$CATALOG_IDENTITY_REPO" "$CATALOG_IDENTITY_EXPECTED" "$ASSUME_YES" "" "" "$target_value"
+        elif [[ "$target_source" == "github" ]]; then
+            check_and_update "$target_value" "" "$ASSUME_YES"
         else
-            printf "${BLUE}::${NC} ${CYAN}%b${NC}\n" "$(printf "$MSG_APT_INSTALLING" "${BOLD}${TARGET}${NC}${CYAN}")"
-            if ! install_apt_package "$TARGET" "$ASSUME_YES"; then
+            printf "${BLUE}::${NC} ${CYAN}%b${NC}\n" "$(printf "$MSG_APT_INSTALLING" "${BOLD}${target_value}${NC}${CYAN}")"
+            if ! install_apt_package "$target_value" "$ASSUME_YES"; then
                 echo -e "${BLUE}---------------------------------------${NC}"
-                printf "${RED}✖ %b${NC}\n\n" "$(printf "${MSG_APT_INSTALL_FAIL:-APT package installation failed: %s}" "${TARGET}")"
+                printf "${RED}✖ %b${NC}\n\n" "$(printf "${MSG_APT_INSTALL_FAIL:-APT package installation failed: %s}" "${target_value}")"
                 exit 1
             fi
             if [ "$DRY_RUN" != "true" ]; then
                 echo -e "${BLUE}---------------------------------------${NC}"
-                printf "${GREEN}✔ %b${NC}\n\n" "$(printf "${MSG_APT_INSTALL_SUCCESS:-APT package %s installed.}" "${TARGET}")"
+                printf "${GREEN}✔ %b${NC}\n\n" "$(printf "${MSG_APT_INSTALL_SUCCESS:-APT package %s installed.}" "${target_value}")"
             fi
         fi
         ;;

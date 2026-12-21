@@ -35,6 +35,8 @@ EOF
 }
 make_fixture_deb fastfetch 2.72.0
 make_fixture_deb termscp 1.2.4-1
+make_fixture_deb variant-x11 3.0.0
+make_fixture_deb variant-wayland 3.0.0
 termscp_sha="$(sha256sum "$TEST_DIR/termscp.deb" | awk '{print $1}')"
 {
     printf '%s  %s\n' "$termscp_sha" 'termscp_1.2.4-1_arm64.deb'
@@ -321,6 +323,20 @@ case "$url" in
         [[ -z "$output" || "$output" == "/dev/null" ]] || cp "$FIXTURE_FASTFETCH" "$output"
         [[ -z "$write_format" ]] || printf '200'
         ;;
+    *api.github.com/repos/acme/variant-fixture/releases/latest*)
+        emit '{"id":666,"tag_name":"v3.0.0","assets":[{"name":"variant-fixture-x11_3.0.0_all.deb","size":10,"browser_download_url":"https://github.com/acme/variant-fixture/releases/download/v3.0.0/variant-fixture-x11_3.0.0_all.deb"},{"name":"variant-fixture-wayland_3.0.0_all.deb","size":11,"browser_download_url":"https://github.com/acme/variant-fixture/releases/download/v3.0.0/variant-fixture-wayland_3.0.0_all.deb"}]}' 200
+        ;;
+    *api.github.com/repos/acme/indistinct-fixture/releases/latest*)
+        emit '{"id":777,"tag_name":"v1.0.0","assets":[{"name":"indistinct-1_all.deb","size":12,"browser_download_url":"https://github.com/acme/indistinct-fixture/releases/download/v1.0.0/indistinct-1_all.deb"},{"name":"indistinct-2_all.deb","size":13,"browser_download_url":"https://github.com/acme/indistinct-fixture/releases/download/v1.0.0/indistinct-2_all.deb"}]}' 200
+        ;;
+    *github.com/acme/variant-fixture/releases/download/*x11*.deb)
+        [[ -z "$output" || "$output" == "/dev/null" ]] || cp "$FIXTURE_VARIANT_X11" "$output"
+        [[ -z "$write_format" ]] || printf '200'
+        ;;
+    *github.com/acme/variant-fixture/releases/download/*wayland*.deb)
+        [[ -z "$output" || "$output" == "/dev/null" ]] || cp "$FIXTURE_VARIANT_WAYLAND" "$output"
+        [[ -z "$write_format" ]] || printf '200'
+        ;;
     *api.github.com/repos/fastfetch-cli/fastfetch)
         emit '{"full_name":"fastfetch-cli/fastfetch","description":"A maintained tool","stargazers_count":25650,"license":{"spdx_id":"MIT"}}' 200
         ;;
@@ -372,6 +388,7 @@ run_cli() {
         LANG="${LANG:-}" LC_ALL="${LC_ALL:-}" \
         APT_MARKER="$TEST_DIR/apt.log" \
         FIXTURE_FASTFETCH="$TEST_DIR/fastfetch.deb" FIXTURE_TERMSCP="$TEST_DIR/termscp.deb" FIXTURE_CHECKSUMS="$TEST_DIR/termscp-checksums.txt" \
+        FIXTURE_VARIANT_X11="$TEST_DIR/variant-x11.deb" FIXTURE_VARIANT_WAYLAND="$TEST_DIR/variant-wayland.deb" \
         DEBUP_HISTORY_FILE="$TEST_DIR/history.jsonl" DEBUP_PLAN_DIR="$TEST_DIR/plans" FAKE_DPKG_AUDIT_FAIL="${FAKE_DPKG_AUDIT_FAIL:-}" \
         FAKE_403_REPO="${FAKE_403_REPO:-}" GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
         FAKE_APT_PURGE_REMOVALS="${FAKE_APT_PURGE_REMOVALS:-}" APT_PURGED_LOG="${APT_PURGED_LOG:-}" \
@@ -527,11 +544,14 @@ jq_assert '.error == "json_not_supported" and .command == "token"' "unsupported 
 # --- invalid package/repository targets are refused before any external call ---
 apt_before="$(count_lines "$TEST_DIR/apt.log")"
 curl_before="$(count_lines "$CURL_LOG")"
-for bad_target in 'foo=1.0' 'foo+' 'foo-' 'lib.*' '/tmp/evil.deb' 'foo:arm64'; do
+for bad_target in 'foo=1.0' 'foo+' 'foo-' 'lib.*' '/tmp/evil.deb'; do
     run_json --json install "$bad_target"
     [[ "$JSON_RC" -eq 1 ]] || fail "invalid install target $bad_target exit code $JSON_RC"
     jq_assert '.errors[0].code == "invalid_target"' "invalid install target envelope ($bad_target)"
 done
+run_json --json install 'apt:foo:arm64'
+[[ "$JSON_RC" -eq 1 ]] || fail "apt: invalid target exit code $JSON_RC"
+jq_assert '.errors[0].code == "invalid_target"' "apt: invalid target envelope"
 for bad_repo in '../evil' 'owner/../evil' 'owner/repo/extra' $'owner/repo\x01'; do
     run_json --json info "$bad_repo"
     [[ "$JSON_RC" -eq 2 ]] || fail "invalid info repository $bad_repo exit code $JSON_RC"
@@ -683,6 +703,102 @@ jq_assert '.errors[0].code == "package_identity_mismatch"' "identity mismatch ap
 [[ -f "$TEST_DIR/plans/$identity_plan_id.json" ]] || fail "identity mismatch apply deleted the plan"
 run_json --json plan --cancel "$identity_plan_id"
 sed -i 's#^identity-catalog|github|acme/identity-fixture|fastfetch$#identity-catalog|github|acme/identity-fixture|expected-identity#' "$TEST_DIR/tree/usr/local/share/debup/curated_db.txt"
+
+# --- catalog variants are distinct, selectable identities --------------------
+printf 'variant-fixture-x11|github|acme/variant-fixture|variant-x11\nvariant-fixture-wayland|github|acme/variant-fixture|variant-wayland\nindistinct-fixture|github|acme/indistinct-fixture\n' >> "$TEST_DIR/tree/usr/local/share/debup/curated_db.txt"
+run_json --json search variant-fixture
+[[ "$JSON_RC" -eq 0 ]] || fail "variant search exit code $JSON_RC"
+jq_assert '[.results[] | select(.repo == "acme/variant-fixture")] | length == 2' "both variants must be exposed"
+jq_assert '[.results[] | select(.repo == "acme/variant-fixture") | .catalog_package] | sort == ["variant-fixture-wayland", "variant-fixture-x11"]' "variant catalog names must be distinct"
+jq_assert '[.results[] | select(.repo == "acme/variant-fixture") | .expected_package] | sort == ["variant-wayland", "variant-x11"]' "variant Debian identities must be distinct"
+jq_assert '[.results[] | select(.repo == "acme/variant-fixture") | .name] | sort == ["variant-fixture-wayland", "variant-fixture-x11"]' "variant result names must be the catalog names"
+
+printf '1\nn\n' > "$TEST_DIR/variant-stdin"
+run_text "$TEST_DIR/variant-stdin" search variant-fixture
+[[ "$TEXT_RC" -eq 0 || "$TEXT_RC" -eq 3 ]] || fail "variant text search exit code $TEXT_RC"
+grep -q 'Curated package: variant-fixture-x11' "$OUT_FILE" || fail "text search hid the x11 variant"
+grep -q 'Curated package: variant-fixture-wayland' "$OUT_FILE" || fail "text search hid the wayland variant"
+grep -q 'variant-fixture-x11_3.0.0_all.deb' "$OUT_FILE" || fail "text search selected the wrong x11 asset"
+grep -q 'variant-fixture-wayland_3.0.0_all.deb' "$OUT_FILE" || fail "text search selected the wrong wayland asset"
+
+run_json --json install catalog:variant-fixture-x11
+[[ "$JSON_RC" -eq 0 ]] || fail "x11 variant install plan exit code $JSON_RC"
+jq_assert '.plan.package == "variant-x11" and .plan.expected_package == "variant-x11" and .plan.asset == "variant-fixture-x11_3.0.0_all.deb"' "x11 variant plan identity"
+x11_plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json plan --cancel "$x11_plan_id"
+run_json --json install catalog:variant-fixture-wayland
+[[ "$JSON_RC" -eq 0 ]] || fail "wayland variant install plan exit code $JSON_RC"
+jq_assert '.plan.package == "variant-wayland" and .plan.expected_package == "variant-wayland" and .plan.asset == "variant-fixture-wayland_3.0.0_all.deb"' "wayland variant plan identity"
+wayland_plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json plan --cancel "$wayland_plan_id"
+
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_json --json install acme/variant-fixture
+[[ "$JSON_RC" -eq 1 ]] || fail "ambiguous repo install exit code $JSON_RC"
+jq_assert '(.plan == null) and (.errors[0].code == "package_identity_ambiguous")' "ambiguous repo install envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "ambiguous repo install reached APT"
+
+run_json --json install catalog:indistinct-fixture
+[[ "$JSON_RC" -eq 1 ]] || fail "indistinguishable asset install exit code $JSON_RC"
+jq_assert '(.plan == null) and (.errors[0].code == "variant_asset_ambiguous")' "indistinguishable asset envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "indistinguishable asset install reached APT"
+
+reset_dpkg_state
+run_text /dev/null install catalog:variant-fixture-x11 -y
+[[ "$TEXT_RC" -eq 0 ]] || fail "text x11 variant install exit code $TEXT_RC"
+grep -q 'variant-fixture-x11_3.0.0_all.deb' "$TEST_DIR/apt.log" || fail "text install did not use the x11 asset"
+jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.package == "variant-x11" and .success == true' >/dev/null || fail "text variant install was not journaled with its identity"
+sed -i '/^variant-x11|/d' "$TEST_DIR/etc/debup/sources.list"
+reset_dpkg_state
+
+# --- source selection is explicit and never silently substituted -------------
+run_json --json install fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "bare APT/catalog plan exit code $JSON_RC"
+jq_assert '.plan.requested_source == "apt" and .plan.source_to == "apt"' "a bare name present in APT and catalog must use APT"
+bare_source_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json plan --cancel "$bare_source_plan"
+
+run_json --json install apt:fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "apt: plan exit code $JSON_RC"
+jq_assert '.plan.requested_source == "apt" and .plan.source_to == "apt"' "apt: must use APT even when the catalog carries the name"
+apt_source_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json plan --cancel "$apt_source_plan"
+
+run_json --json install catalog:fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "catalog: plan exit code $JSON_RC"
+jq_assert '.plan.requested_source == "catalog" and .plan.source_to == "github" and .plan.package == "fastfetch"' "catalog: must use the catalog even when APT carries the name"
+catalog_source_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json plan --cancel "$catalog_source_plan"
+
+run_json --json install dpkg:fastfetch
+[[ "$JSON_RC" -eq 2 ]] || fail "unknown source prefix exit code $JSON_RC"
+jq_assert '.errors[0].code == "unknown_source_prefix"' "unknown source prefix envelope"
+
+run_json --json install catalog:definitely-not-a-catalog-package
+[[ "$JSON_RC" -eq 1 ]] || fail "missing catalog target exit code $JSON_RC"
+jq_assert '.errors[0].code == "catalog_package_not_found"' "missing catalog target envelope"
+
+FAKE_APT_SIMULATE_FAIL=1
+run_json --json install apt:fastfetch
+[[ "$JSON_RC" -eq 1 ]] || fail "unavailable apt: target exit code $JSON_RC"
+jq_assert '.errors[0].code == "simulation_failed"' "unavailable apt: target envelope"
+FAKE_APT_SIMULATE_FAIL=""
+if grep -q 'fastfetch-cli/fastfetch/releases' "$CURL_LOG"; then
+    fail "an unavailable explicit APT source was silently switched to the catalog"
+fi
+
+run_text /dev/null --dry-run install fastfetch
+[[ "$TEXT_RC" -eq 0 ]] || fail "bare text APT dry-run exit code $TEXT_RC"
+grep -q 'Would install APT package: fastfetch' "$OUT_FILE" || fail "bare text name did not report APT"
+run_text /dev/null --dry-run install apt:fastfetch
+[[ "$TEXT_RC" -eq 0 ]] || fail "apt: text dry-run exit code $TEXT_RC"
+grep -q 'Would install APT package: fastfetch' "$OUT_FILE" || fail "apt: text target did not report APT"
+run_text /dev/null --dry-run install catalog:fastfetch
+[[ "$TEXT_RC" -eq 0 ]] || fail "catalog: text dry-run exit code $TEXT_RC"
+grep -q 'Would download:' "$OUT_FILE" || fail "catalog: text target did not report the catalog source"
+run_text /dev/null install weird:fastfetch
+[[ "$TEXT_RC" -eq 1 ]] || fail "unknown text source prefix exit code $TEXT_RC"
+grep -q 'Unknown source prefix' "$ERR_FILE" || fail "unknown text source prefix was not named"
 
 # --- dry-run apply validates the plan id without applying ------------------------------
 run_json --json --dry-run install --apply deadbeef-0000
