@@ -68,7 +68,7 @@ if [[ "${1:-}" == "--audit" ]]; then
     if [[ -n "${FAKE_DPKG_AUDIT_FAIL:-}" ]]; then
         printf '%s\n' 'The following packages are in a bad state:'
     fi
-    exit 0
+    exit "${FAKE_DPKG_AUDIT_RC:-0}"
 fi
 exec /usr/bin/dpkg "$@"
 FAKE
@@ -291,6 +291,9 @@ emit() {
 }
 case "$url" in
     *api.github.com/rate_limit*)
+        if [[ "${FAKE_RATE_LIMIT_FAIL:-}" == "1" ]]; then
+            exit 1
+        fi
         printf '%s\n' 'HTTP/2 200' 'x-ratelimit-limit: 5000' 'x-ratelimit-remaining: 4999' 'x-ratelimit-reset: 1797374622' ''
         ;;
     *api.github.com/search/repositories*)
@@ -389,7 +392,7 @@ run_cli() {
         APT_MARKER="$TEST_DIR/apt.log" \
         FIXTURE_FASTFETCH="$TEST_DIR/fastfetch.deb" FIXTURE_TERMSCP="$TEST_DIR/termscp.deb" FIXTURE_CHECKSUMS="$TEST_DIR/termscp-checksums.txt" \
         FIXTURE_VARIANT_X11="$TEST_DIR/variant-x11.deb" FIXTURE_VARIANT_WAYLAND="$TEST_DIR/variant-wayland.deb" \
-        DEBUP_HISTORY_FILE="${HISTORY_OVERRIDE:-$TEST_DIR/history.jsonl}" DEBUP_PLAN_DIR="$TEST_DIR/plans" FAKE_DPKG_AUDIT_FAIL="${FAKE_DPKG_AUDIT_FAIL:-}" \
+        DEBUP_HISTORY_FILE="${HISTORY_OVERRIDE:-$TEST_DIR/history.jsonl}" DEBUP_PLAN_DIR="$TEST_DIR/plans" FAKE_DPKG_AUDIT_FAIL="${FAKE_DPKG_AUDIT_FAIL:-}" FAKE_DPKG_AUDIT_RC="${FAKE_DPKG_AUDIT_RC:-}" FAKE_RATE_LIMIT_FAIL="${FAKE_RATE_LIMIT_FAIL:-}" \
         FAKE_403_REPO="${FAKE_403_REPO:-}" GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
         FAKE_APT_PURGE_REMOVALS="${FAKE_APT_PURGE_REMOVALS:-}" APT_PURGED_LOG="${APT_PURGED_LOG:-}" \
         FAKE_APT_ORPHAN_MARKER="${FAKE_APT_ORPHAN_MARKER:-}" FAKE_APT_SIMULATE_FAIL="${FAKE_APT_SIMULATE_FAIL:-}" \
@@ -1129,6 +1132,56 @@ run_json --json doctor
 jq_assert '.checks[] | select(.name == "dpkg_audit") | .status == "fail"' "doctor dpkg audit failure"
 FAKE_DPKG_AUDIT_FAIL=""
 export FAKE_DPKG_AUDIT_FAIL
+
+# --- doctor/history honesty matrix ------------------------------------------------------
+run_json --json doctor
+[[ "$JSON_RC" -eq 0 ]] || fail "healthy doctor exit code $JSON_RC"
+jq_assert '.complete == true and .errors == []' "healthy doctor must be complete"
+
+FAKE_DPKG_AUDIT_RC=2
+run_json --json doctor
+[[ "$JSON_RC" -eq 1 ]] || fail "doctor unreadable dpkg audit exit code $JSON_RC"
+jq_assert '.complete == false and (.checks[] | select(.name == "dpkg_audit") | .status == "fail" and .code == "dpkg_audit_failed") and (.errors[] | select(.code == "dpkg_audit_failed"))' "doctor dpkg audit failure envelope"
+FAKE_DPKG_AUDIT_RC=""
+
+FAKE_RATE_LIMIT_FAIL=1
+run_json --json doctor
+[[ "$JSON_RC" -eq 1 ]] || fail "doctor unavailable quota exit code $JSON_RC"
+jq_assert '.complete == false and (.checks[] | select(.name == "github_api") | .status == "skipped" and .code == "github_api_unavailable") and (.errors[] | select(.code == "github_api_unavailable"))' "doctor unavailable quota envelope"
+FAKE_RATE_LIMIT_FAIL=""
+
+catalog_file="$TEST_DIR/tree/usr/local/share/debup/curated_db.txt"
+printf 'broken-catalog-entry\n' >> "$catalog_file"
+run_json --json doctor
+[[ "$JSON_RC" -eq 1 ]] || fail "doctor malformed catalog exit code $JSON_RC"
+jq_assert '.complete == false and (.checks[] | select(.name == "catalog") | .status == "fail" and .code == "catalog_invalid") and (.errors[] | select(.code == "catalog_invalid"))' "doctor malformed catalog envelope"
+sed -i '$d' "$catalog_file"
+
+mv "$TEST_DIR/etc/debup/sources.list" "$TEST_DIR/etc/debup/sources.list.saved"
+mkdir "$TEST_DIR/etc/debup/sources.list"
+run_json --json doctor
+[[ "$JSON_RC" -eq 1 ]] || fail "doctor unreadable sources exit code $JSON_RC"
+jq_assert '.complete == false and (.checks[] | select(.name == "sources_list") | .status == "fail" and .code == "sources_unreadable") and (.errors[] | select(.code == "sources_unreadable"))' "doctor unreadable sources envelope"
+rmdir "$TEST_DIR/etc/debup/sources.list"
+mv "$TEST_DIR/etc/debup/sources.list.saved" "$TEST_DIR/etc/debup/sources.list"
+
+printf 'not-json\n' >> "$TEST_DIR/history.jsonl"
+run_json --json doctor
+[[ "$JSON_RC" -eq 1 ]] || fail "doctor corrupt history exit code $JSON_RC"
+jq_assert '.complete == false and (.checks[] | select(.name == "history") | .status == "fail" and .code == "history_corrupt_lines") and (.errors[] | select(.code == "history_corrupt_lines"))' "doctor corrupt history envelope"
+run_text /dev/null doctor
+[[ "$TEXT_RC" -eq 1 ]] || fail "text doctor corrupt history exit code $TEXT_RC"
+grep -q 'history_corrupt_lines' "$OUT_FILE" || fail "text doctor did not name the corrupt history cause"
+sed -i '$d' "$TEST_DIR/history.jsonl"
+
+# 007 is a decimal id, not invalid JSON, in both interfaces.
+printf '{"id":7,"time":"2026-12-15T13:00:00Z","action":"install","package":"seven","repo":null,"source":"apt","old_version":null,"new_version":"1.0","success":true,"error":null}\n' >> "$TEST_DIR/history.jsonl"
+run_json --json history show 007
+[[ "$JSON_RC" -eq 0 ]] || fail "history show 007 exit code $JSON_RC"
+jq_assert '.entry.id == 7 and .entry.package == "seven" and .complete == true' "history show 007 envelope"
+run_text /dev/null history show 007
+[[ "$TEXT_RC" -eq 0 ]] || fail "text history show 007 exit code $TEXT_RC"
+grep -q '"package": "seven"' "$OUT_FILE" || fail "text history show 007 did not print the entry"
 
 # --- config ---------------------------------------------------------------------------
 run_json --json config

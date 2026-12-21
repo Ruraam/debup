@@ -197,4 +197,12 @@ flock -u 8
 exec 8>&-
 HISTORY_FILE="$saved_history"
 
+# JSON numbers are always valid: leading zeros are normalized.
+[[ "$(json_number_or_null 007)" == "7" ]] || fail "007 was not normalized to 7"
+[[ "$(json_number_or_null 000)" == "0" ]] || fail "000 was not normalized to 0"
+[[ "$(json_number_or_null 0010)" == "10" ]] || fail "0010 was not normalized to 10"
+[[ "$(json_number_or_null '')" == "null" ]] || fail "empty number was not null"
+printf '{"n":%s}\n' "$(json_number_or_null 007)" | jq -e '.n == 7' >/dev/null ||
+    fail "normalized number is not valid JSON"
+
 printf 'PASS: history permissions, symlink/owner refusal, atomic concurrent appends, monotonic ids, corruption reporting and lock independence\n'

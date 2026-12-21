@@ -210,6 +210,14 @@ in any case.
   github_tracked:{count, names}, pinned, cache_size_bytes,
   catalog:{entries}, quota:{remaining, limit, reset_at} | null,
   network_ok, complete:true}`.
+- `doctor`: `{schema, command:"doctor", checks:[{name, status,
+  code, detail}], errors, complete}`. `status` is `ok`, `warn`,
+  `fail` or `skipped`; `code` names the cause (`null` when the check
+  succeeded). `complete` is `false` when any check failed or could not
+  be executed, and `errors` then carries the same named causes. A
+  skipped check is never presented as `ok`.
+- Numbers in JSON output are always valid JSON numbers: leading zeros
+  are normalized (`007` → `7`), so `history show 007` selects entry 7.
 
 ## Example
 
