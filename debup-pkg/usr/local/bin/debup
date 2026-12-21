@@ -2497,6 +2497,22 @@ debup_tx_write_plan() {
     $ELEVATE rm -f -- "$tmp_file" >/dev/null 2>&1 || true
 }
 
+# Atomically replace an existing plan (progress updates) with the same
+# private permissions as a freshly written one.
+debup_tx_rewrite_plan() {
+    local plan_json="$1"
+    debup_tx_ensure_plan_dir || return 1
+    local tmp_file=""
+    tmp_file="$($ELEVATE mktemp "${PLAN_DIR}/.${TXN_ID}.XXXXXX")" || return 1
+    if ! printf '%s\n' "$plan_json" | $ELEVATE tee "$tmp_file" >/dev/null 2>&1 ||
+       ! $ELEVATE chmod 0600 "$tmp_file" >/dev/null 2>&1 ||
+       ! $ELEVATE mv -f -- "$tmp_file" "${PLAN_DIR}/${TXN_ID}.json" >/dev/null 2>&1; then
+        $ELEVATE rm -f -- "$tmp_file" >/dev/null 2>&1 || true
+        return 1
+    fi
+    return 0
+}
+
 debup_tx_valid_version() {
     [[ -z "$1" ]] || dpkg --validate-version "$1" >/dev/null 2>&1
 }
@@ -2605,6 +2621,17 @@ debup_tx_validate_plan() {
             while IFS= read -r held_name; do
                 debup_valid_package_name "$held_name" || { debup_tx_invalid_plan "held_skipped contains invalid package '$held_name'"; return 1; }
             done < <(jq -r '.held_skipped[]?' <<< "$plan")
+            if ! jq -e '(.apt_phase_complete // false) | type == "boolean"' >/dev/null 2>&1 <<< "$plan" ||
+               ! jq -e '(.applied_subplans // []) | type == "array"' >/dev/null 2>&1 <<< "$plan"; then
+                debup_tx_invalid_plan "invalid upgrade progress fields"
+                return 1
+            fi
+            local applied_id=""
+            while IFS= read -r applied_id; do
+                [[ "$applied_id" =~ ^[A-Za-z0-9-]{8,80}$ ]] || { debup_tx_invalid_plan "invalid applied subplan id '$applied_id'"; return 1; }
+                jq -e --arg id "$applied_id" '.subplans | index($id) != null' >/dev/null 2>&1 <<< "$plan" ||
+                    { debup_tx_invalid_plan "applied subplan '$applied_id' is not part of the plan"; return 1; }
+            done < <(jq -r '.applied_subplans[]?' <<< "$plan")
             ;;
         *)
             debup_tx_invalid_plan "unknown action '$action'"
@@ -3402,10 +3429,19 @@ debup_tx_build_upgrade_plan() {
         local pkg="" repo=""
         while IFS='|' read -r pkg repo || [[ -n "$pkg" ]]; do
             [[ "$pkg" =~ ^# ]] && continue
-            [[ -n "$pkg" && -n "$repo" ]] || continue
+            if [[ -z "$pkg" && -z "$repo" ]]; then
+                continue
+            fi
+            if [[ -z "$pkg" || -z "$repo" ]] || ! debup_valid_package_name "$pkg" || ! debup_valid_repo_slug "$repo"; then
+                sub_errors="${sub_errors}malformed sources entry '${pkg}|${repo}'; "
+                continue
+            fi
             local inst_version=""
             inst_version="$(debup_json_installed_version "$pkg")"
-            [[ -n "$inst_version" ]] || continue
+            if [[ -z "$inst_version" ]]; then
+                sub_errors="${sub_errors}${pkg}: tracked package is not installed; "
+                continue
+            fi
             local hold_rc=1
             if debup_package_is_held "$pkg"; then hold_rc=0; else hold_rc=$?; fi
             if [[ "$hold_rc" -eq 2 ]]; then
@@ -3421,14 +3457,30 @@ debup_tx_build_upgrade_plan() {
             err_file="$(mktemp "${TEMP_DIR}/debup-tx-fetch.XXXXXX")"
             release_json="$(fetch_github_api "repos/${repo}/releases/latest" 15 2>"$err_file")" || fetch_status=$?
             if [[ "$fetch_status" -ne 0 ]]; then
+                local fetch_cause="GitHub release fetch failed"
+                if [[ "$fetch_status" -eq "$DEBUP_GITHUB_NOT_FOUND_RC" ]]; then
+                    fetch_cause="release not found (HTTP 404)"
+                else
+                    fetch_cause="$(head -n 1 "$err_file" 2>/dev/null)"
+                    [[ -n "$fetch_cause" ]] || fetch_cause="GitHub release fetch failed"
+                fi
                 rm -f -- "$err_file"
+                sub_errors="${sub_errors}${pkg}: ${fetch_cause}; "
                 continue
             fi
             rm -f -- "$err_file"
             local latest_tag="" latest_version=""
             latest_tag="$(jq -r '.tag_name // empty' <<< "$release_json")"
             latest_version="$(normalize_gh_tag "$latest_tag")"
-            if [[ -z "$latest_version" ]] || dpkg --compare-versions "$latest_version" le "$inst_version" 2>/dev/null; then
+            if [[ -z "$latest_tag" ]]; then
+                sub_errors="${sub_errors}${pkg}: release has no tag; "
+                continue
+            fi
+            if [[ -z "$latest_version" ]] || ! dpkg --validate-version "$latest_version" >/dev/null 2>&1; then
+                sub_errors="${sub_errors}${pkg}: release tag '${latest_tag}' is not a valid version; "
+                continue
+            fi
+            if dpkg --compare-versions "$latest_version" le "$inst_version" 2>/dev/null; then
                 continue
             fi
             if debup_tx_build_github_install_plan "$repo" "$pkg"; then
@@ -3469,33 +3521,24 @@ debup_tx_apply_upgrade_plan() {
         TXN_ERROR_CODE="plan_incomplete"
         return 1
     fi
-    debup_tx_event "verifying"
-    local apt_plan=""
-    if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate dist-upgrade 2>&1)"; then
-        TXN_ERROR="APT could not re-simulate the system upgrade"
-        TXN_ERROR_CODE="plan_stale"
-        return 1
-    fi
-    if apt_plan_has_removals "$apt_plan"; then
-        TXN_ERROR="APT system upgrade would now remove or purge installed packages; refusing"
-        TXN_ERROR_CODE="removals_refused"
-        return 1
-    fi
-    local resimulate_sha=""
-    resimulate_sha="$(debup_tx_fingerprint "$apt_plan" "upgrade")"
-    if [[ "$resimulate_sha" != "$(jq -r '.simulate_sha256' <<< "$TXN_PLAN_JSON")" ]]; then
-        TXN_ERROR="the APT upgrade plan changed since this transaction was planned"
-        TXN_ERROR_CODE="plan_stale"
-        return 1
-    fi
-    local -a subplan_ids=()
-    mapfile -t subplan_ids < <(jq -r '.subplans[]' <<< "$TXN_PLAN_JSON")
     local main_plan_json="$TXN_PLAN_JSON"
-    local sub_id="" sub_pkg="" hold_rc=1
+    local -a subplan_ids=() applied_ids=() remaining_ids=()
+    local sub_id="" sub_pkg="" hold_rc=1 applied_id=""
+    mapfile -t subplan_ids < <(jq -r '.subplans[]' <<< "$main_plan_json")
+    mapfile -t applied_ids < <(jq -r '.applied_subplans[]?' <<< "$main_plan_json")
     for sub_id in "${subplan_ids[@]}"; do
+        local skip=false
+        for applied_id in "${applied_ids[@]}"; do
+            [[ "$sub_id" == "$applied_id" ]] && skip=true
+        done
+        [[ "$skip" == "true" ]] || remaining_ids+=("$sub_id")
+    done
+    # B1 controls are re-run on every remaining subplan, including holds.
+    for sub_id in "${remaining_ids[@]}"; do
         debup_tx_load_plan "$sub_id" "install" || {
-            TXN_ERROR="${TXN_ERROR:-invalid upgrade subplan}"
+            TXN_ERROR="${TXN_ERROR:-invalid upgrade subplan $sub_id}"
             TXN_ERROR_CODE="${TXN_ERROR_CODE:-plan_invalid}"
+            TXN_ID="$txn_id"
             return 1
         }
         sub_pkg="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
@@ -3503,26 +3546,76 @@ debup_tx_apply_upgrade_plan() {
         if [[ "$hold_rc" -eq 0 ]]; then
             TXN_ERROR="package $sub_pkg is held; unpin it first"
             TXN_ERROR_CODE="package_held"
+            TXN_ID="$txn_id"
             return 1
         fi
         if [[ "$hold_rc" -eq 2 ]]; then
             TXN_ERROR="unable to verify APT package holds"
             TXN_ERROR_CODE="hold_check_failed"
+            TXN_ID="$txn_id"
             return 1
         fi
     done
     TXN_PLAN_JSON="$main_plan_json"
     TXN_ID="$txn_id"
-    debup_tx_event "installing"
-    if ! $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get --no-remove dist-upgrade -y >&2; then
-        TXN_ERROR="APT system upgrade failed"
-        TXN_ERROR_CODE="apt_install_failed"
-        debup_history_log "upgrade" "system" "" "apt" "" "" "false" "apt_upgrade_failed"
-        return 1
+
+    local apt_phase_complete=""
+    apt_phase_complete="$(jq -r '.apt_phase_complete // false' <<< "$main_plan_json")"
+    if [[ "$apt_phase_complete" != "true" ]]; then
+        debup_tx_event "verifying"
+        local apt_plan=""
+        if ! apt_plan="$($ELEVATE env LC_ALL=C apt-get --simulate dist-upgrade 2>&1)"; then
+            TXN_ERROR="APT could not re-simulate the system upgrade"
+            TXN_ERROR_CODE="plan_stale"
+            return 1
+        fi
+        if apt_plan_has_removals "$apt_plan"; then
+            TXN_ERROR="APT system upgrade would now remove or purge installed packages; refusing"
+            TXN_ERROR_CODE="removals_refused"
+            return 1
+        fi
+        local resimulate_sha=""
+        resimulate_sha="$(debup_tx_fingerprint "$apt_plan" "upgrade")"
+        if [[ "$resimulate_sha" != "$(jq -r '.simulate_sha256' <<< "$main_plan_json")" ]]; then
+            TXN_ERROR="the APT upgrade plan changed since this transaction was planned"
+            TXN_ERROR_CODE="plan_stale"
+            return 1
+        fi
+        debup_tx_event "installing"
+        if ! $ELEVATE env DEBIAN_FRONTEND=noninteractive apt-get --no-remove dist-upgrade -y >&2; then
+            TXN_ERROR="APT upgrade phase failed; the plan can be resumed"
+            TXN_ERROR_CODE="apt_install_failed"
+            debup_history_log "upgrade" "system" "" "apt" "" "" "false" "apt_upgrade_failed"
+            return 1
+        fi
+        debup_history_log "upgrade" "system" "" "apt" "" "" "true" ""
+        main_plan_json="$(jq -c '.apt_phase_complete = true' <<< "$main_plan_json")"
+        TXN_PLAN_JSON="$main_plan_json"
+        if ! debup_tx_rewrite_plan "$main_plan_json"; then
+            TXN_ERROR="APT upgrade phase applied, but its progress could not be saved; the plan can be resumed"
+            TXN_ERROR_CODE="progress_save_failed"
+            return 1
+        fi
+    else
+        debup_tx_event "resuming"
     fi
-    debup_history_log "upgrade" "system" "" "apt" "" "" "true" ""
-    for sub_id in "${subplan_ids[@]}"; do
-        debup_tx_apply_install_plan "$sub_id" || return 1
+
+    for sub_id in "${remaining_ids[@]}"; do
+        if ! debup_tx_apply_install_plan "$sub_id"; then
+            local failed_pkg=""
+            failed_pkg="$(jq -r '.package // empty' "${PLAN_DIR}/${sub_id}.json" 2>/dev/null)"
+            TXN_ERROR="upgrade failed in subplan ${sub_id} (${failed_pkg:-unknown package}): ${TXN_ERROR:-apply failed}; the plan can be resumed"
+            TXN_ID="$txn_id"
+            return 1
+        fi
+        main_plan_json="$(jq -c --arg id "$sub_id" '.applied_subplans = (((.applied_subplans // []) + [$id]) | unique)' <<< "$main_plan_json")"
+        TXN_PLAN_JSON="$main_plan_json"
+        TXN_ID="$txn_id"
+        if ! debup_tx_rewrite_plan "$main_plan_json"; then
+            TXN_ERROR="subplan $sub_id applied, but its progress could not be saved; the plan can be resumed"
+            TXN_ERROR_CODE="progress_save_failed"
+            return 1
+        fi
     done
     debup_tx_delete_plan "$txn_id"
     TXN_ID="$txn_id"
@@ -3609,6 +3702,32 @@ debup_tx_plan_json() {
     if [[ ! "$txn_id" =~ ^[A-Za-z0-9-]{8,80}$ ]]; then
         debup_tx_error_envelope "plan" "cancel" "invalid transaction id" "usage"
         return 2
+    fi
+    if [[ -f "${PLAN_DIR}/${txn_id}.json" ]]; then
+        local plan_action=""
+        plan_action="$(jq -r '.action // empty' "${PLAN_DIR}/${txn_id}.json" 2>/dev/null)"
+        if [[ "$plan_action" == "upgrade" ]]; then
+            debup_tx_load_plan "$txn_id" "upgrade" || {
+                debup_tx_error_envelope "plan" "cancel" "${TXN_ERROR:-invalid upgrade plan}" "${TXN_ERROR_CODE:-plan_invalid}"
+                return 1
+            }
+            local apt_done="" applied_count=""
+            apt_done="$(jq -r '.apt_phase_complete // false' <<< "$TXN_PLAN_JSON")"
+            applied_count="$(jq -r '(.applied_subplans // []) | length' <<< "$TXN_PLAN_JSON")"
+            if [[ "$apt_done" == "true" || "$applied_count" -gt 0 ]]; then
+                debup_tx_error_envelope "plan" "cancel" \
+                    "upgrade plan has already started (APT phase complete: $apt_done, applied subplans: $applied_count); refusing to cancel" \
+                    "plan_partially_applied"
+                return 1
+            fi
+            local sub_id=""
+            while IFS= read -r sub_id; do
+                [[ -n "$sub_id" ]] && debup_tx_delete_plan "$sub_id"
+            done < <(jq -r '.subplans[]?' <<< "$TXN_PLAN_JSON")
+        elif [[ "$plan_action" != "install" && "$plan_action" != "remove" ]]; then
+            debup_tx_error_envelope "plan" "cancel" "plan has an unknown action" "plan_invalid"
+            return 1
+        fi
     fi
     debup_tx_delete_plan "$txn_id"
     jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$txn_id" \
