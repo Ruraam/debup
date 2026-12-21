@@ -4,8 +4,76 @@
 # Sourced by dbp; functions resolve HISTORY_FILE/PLAN_DIR globals at call time.
 #
 
+if [[ -n "${SCRIPT_DIR:-}" && -r "${SCRIPT_DIR}/../share/debup/history_append.sh" ]]; then
+    HISTORY_APPEND_HELPER="${SCRIPT_DIR}/../share/debup/history_append.sh"
+else
+    HISTORY_APPEND_HELPER="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/history_append.sh"
+fi
+HISTORY_LAST_ERROR=""
+HISTORY_ANY_ERROR=""
+HISTORY_ENTRIES_JSON="[]"
+HISTORY_CORRUPT_COUNT=0
+HISTORY_FIRST_CORRUPT_LINE=""
+HISTORY_SCAN_ERROR=""
+
+# The history lives next to the transaction plans and gets the same
+# protection: root-owned (or owned by the effective user), mode 0700 for the
+# directory, mode 0600 for the file and its id counter, never a symlink. An
+# existing broader mode is tightened, never kept; an unsafe owner or a
+# symlink is refused with a named cause.
+debup_history_secure_dir() {
+    local dir="$1" owner="" mode=""
+
+    if [[ ! -d "$dir" ]]; then
+        $ELEVATE install -d -m 0700 "$dir" >/dev/null 2>&1 || return 1
+    fi
+    [[ -d "$dir" && ! -L "$dir" ]] || return 1
+    owner="$(stat -c %u "$dir" 2>/dev/null)" || return 1
+    [[ "$owner" == "0" || "$owner" == "$EUID" ]] || return 1
+    mode="$(stat -c %a "$dir" 2>/dev/null)" || return 1
+    if [[ "$mode" != "700" ]]; then
+        $ELEVATE chmod 0700 "$dir" >/dev/null 2>&1 || return 1
+    fi
+    return 0
+}
+
+debup_history_secure_file() {
+    local file="$1" owner="" mode=""
+
+    [[ ! -L "$file" ]] || return 1
+    if [[ ! -e "$file" ]]; then
+        $ELEVATE install -m 0600 /dev/null "$file" >/dev/null 2>&1 || return 1
+    fi
+    [[ -f "$file" && ! -L "$file" ]] || return 1
+    owner="$(stat -c %u "$file" 2>/dev/null)" || return 1
+    [[ "$owner" == "0" || "$owner" == "$EUID" ]] || return 1
+    mode="$(stat -c %a "$file" 2>/dev/null)" || return 1
+    if [[ "$mode" != "600" ]]; then
+        $ELEVATE chmod 0600 "$file" >/dev/null 2>&1 || return 1
+    fi
+    return 0
+}
+
+debup_history_append_line() {
+    local line="$1"
+
+    if [[ -w "$HISTORY_FILE" ]]; then
+        printf '%s\n' "$line" | bash "$HISTORY_APPEND_HELPER" "$HISTORY_FILE"
+    else
+        printf '%s\n' "$line" | $ELEVATE bash "$HISTORY_APPEND_HELPER" "$HISTORY_FILE"
+    fi
+}
+
+debup_history_record_error() {
+    HISTORY_LAST_ERROR="$1"
+    [[ -n "$HISTORY_ANY_ERROR" ]] || HISTORY_ANY_ERROR="$1"
+    printf '⚠ History entry was not recorded: %s\n' "$1" >&2
+    return 1
+}
+
 debup_history_log() {
     local action="$1" package_name="$2" repo="$3" source="$4" old_version="$5" new_version="$6" success="$7" error="$8"
+    HISTORY_LAST_ERROR=""
     if [[ -z "$source" ]]; then
         if [[ -n "$repo" ]]; then
             source="github"
@@ -15,32 +83,72 @@ debup_history_log() {
     fi
     local dir=""
     dir="$(dirname "$HISTORY_FILE")"
-    if [[ ! -d "$dir" ]]; then
-        $ELEVATE mkdir -p "$dir" >/dev/null 2>&1 || return 0
+    if ! debup_history_secure_dir "$dir"; then
+        debup_history_record_error "history directory $dir is not a secure 0700 directory"
+        return 1
     fi
-    local id=1
-    if [[ -f "$HISTORY_FILE" ]]; then
-        id=$(( $(wc -l < "$HISTORY_FILE") + 1 ))
+    if ! debup_history_secure_file "$HISTORY_FILE"; then
+        debup_history_record_error "history file $HISTORY_FILE is a symlink or has unsafe owner/permissions"
+        return 1
     fi
     local ts=""
     ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
-    jq -cn --argjson id "$id" --arg time "$ts" --arg action "$action" --arg package "$package_name" \
+    local line=""
+    line="$(jq -cn --arg time "$ts" --arg action "$action" --arg package "$package_name" \
         --arg repo "$repo" --arg source "$source" --arg old "$old_version" --arg new "$new_version" \
         --argjson success "$(json_bool "$success")" --arg error "$error" \
-        '{id: $id, time: $time, action: $action, package: $package,
+        '{time: $time, action: $action, package: $package,
           repo: (if $repo == "" then null else $repo end), source: $source,
           old_version: (if $old == "" then null else $old end),
           new_version: (if $new == "" then null else $new end),
-          success: $success, error: (if $error == "" then null else $error end)}' \
-        | $ELEVATE tee -a "$HISTORY_FILE" >/dev/null 2>&1 || true
+          success: $success, error: (if $error == "" then null else $error end)}')" || {
+        debup_history_record_error "history entry could not be encoded as JSON"
+        return 1
+    }
+    if ! debup_history_append_line "$line"; then
+        debup_history_record_error "history append to $HISTORY_FILE failed"
+        return 1
+    fi
+    return 0
+}
+
+# Parse the journal once, separating valid object entries from corrupted
+# lines. Corrupted lines are counted and located, never silently discarded.
+debup_history_scan() {
+    HISTORY_ENTRIES_JSON="[]"
+    HISTORY_CORRUPT_COUNT=0
+    HISTORY_FIRST_CORRUPT_LINE=""
+    HISTORY_SCAN_ERROR=""
+
+    [[ -e "$HISTORY_FILE" ]] || return 0
+    [[ -f "$HISTORY_FILE" && -r "$HISTORY_FILE" ]] || {
+        HISTORY_SCAN_ERROR="history file $HISTORY_FILE is unreadable"
+        return 1
+    }
+    local scan=""
+    scan="$(jq -R -s -c '
+        def valid_entry:
+            try fromjson catch null
+            | (type == "object" and (.id | type == "number"));
+        split("\n") | map(select(length > 0)) | to_entries
+        | {entries: [ .[] | select(.value | valid_entry) | (.value | fromjson) ],
+           corrupt: [ .[] | select((.value | valid_entry) | not) | (.key + 1) ]}
+    ' "$HISTORY_FILE" 2>/dev/null)" || {
+        HISTORY_SCAN_ERROR="history file $HISTORY_FILE could not be parsed"
+        return 1
+    }
+    HISTORY_ENTRIES_JSON="$(jq -c '.entries' <<< "$scan")" || {
+        HISTORY_SCAN_ERROR="history entries could not be decoded"
+        return 1
+    }
+    HISTORY_CORRUPT_COUNT="$(jq -r '.corrupt | length' <<< "$scan")" || HISTORY_CORRUPT_COUNT=0
+    HISTORY_FIRST_CORRUPT_LINE="$(jq -r '.corrupt[0] // empty' <<< "$scan")"
+    return 0
 }
 
 debup_history_entries_json() {
-    if [[ ! -f "$HISTORY_FILE" ]]; then
-        printf '[]'
-        return 0
-    fi
-    jq -R -s -c 'split("\n") | map(select(length > 0) | try fromjson catch empty)' "$HISTORY_FILE" 2>/dev/null || printf '[]'
+    debup_history_scan || return 1
+    printf '%s' "$HISTORY_ENTRIES_JSON"
 }
 
 debup_history_parse_args() {
@@ -78,16 +186,24 @@ debup_history_text() {
         echo -e "${RED}Usage: dbp history [show [<id>]] [--limit <n>]${NC}" >&2
         return 2
     fi
-    if [[ ! -f "$HISTORY_FILE" ]]; then
+    if [[ ! -e "$HISTORY_FILE" ]]; then
         echo -e "${YELLOW}No transaction history yet.${NC}"
         return 0
+    fi
+    if ! debup_history_scan; then
+        printf "${RED}✖ %s${NC}\n" "$HISTORY_SCAN_ERROR" >&2
+        return 1
+    fi
+    if [[ "$HISTORY_CORRUPT_COUNT" -gt 0 ]]; then
+        printf "${YELLOW}⚠ %s corrupted history line(s) ignored (first at line %s).${NC}\n" \
+            "$HISTORY_CORRUPT_COUNT" "${HISTORY_FIRST_CORRUPT_LINE:-?}" >&2
     fi
     if [[ "$HISTORY_MODE" == "show" ]]; then
         local entry=""
         if [[ -n "$HISTORY_ID" ]]; then
-            entry="$(jq -R -s -c --argjson want "$HISTORY_ID" 'split("\n") | map(select(length > 0) | try fromjson catch empty) | map(select(.id == $want)) | last // empty' "$HISTORY_FILE" 2>/dev/null)"
+            entry="$(jq -c --argjson want "$HISTORY_ID" 'map(select(.id == $want)) | last // empty' <<< "$HISTORY_ENTRIES_JSON" 2>/dev/null)"
         else
-            entry="$(jq -R -s -c 'split("\n") | map(select(length > 0) | try fromjson catch empty) | last // empty' "$HISTORY_FILE" 2>/dev/null)"
+            entry="$(jq -c 'last // empty' <<< "$HISTORY_ENTRIES_JSON" 2>/dev/null)"
         fi
         if [[ -z "$entry" ]]; then
             echo -e "${RED}No history entry found.${NC}" >&2
@@ -98,10 +214,10 @@ debup_history_text() {
     fi
     echo -e "${BLUE}---------------------------------------${NC}"
     printf "${BLUE}::${NC} ${BOLD}Transaction history${NC}\n"
-    jq -R -r --argjson limit "$HISTORY_LIMIT" '
-        split("\n") | map(select(length > 0) | try fromjson catch empty) | .[-$limit:][] |
+    jq -r --argjson limit "$HISTORY_LIMIT" '
+        .[-$limit:][] |
         "#\(.id) \(.time // "?") \(.action) \(.package) \(.old_version // "-") -> \(.new_version // "-") [\(if .success then "ok" else "FAILED" end)]"
-    ' "$HISTORY_FILE" 2>/dev/null || echo "History file is unreadable."
+    ' <<< "$HISTORY_ENTRIES_JSON" 2>/dev/null || echo "History file is unreadable."
     echo -e "${BLUE}---------------------------------------${NC}"
 }
 
@@ -109,11 +225,25 @@ debup_history_json() {
     debup_history_parse_args "$@"
     if [[ "$HISTORY_MODE" == "invalid" ]]; then
         jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" \
-            '{schema: $schema, command: "history", entries: [], entry: null, errors: [{source: "usage", message: "usage: history [show [<id>]] [--limit <n>]"}], complete: false}'
+            '{schema: $schema, command: "history", entries: [], entry: null, corrupt_lines: 0, errors: [{source: "usage", message: "usage: history [show [<id>]] [--limit <n>]"}], complete: false}'
         return 2
     fi
     local all_entries="[]"
-    all_entries="$(debup_history_entries_json)"
+    if ! debup_history_scan; then
+        jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg message "$HISTORY_SCAN_ERROR" \
+            '{schema: $schema, command: "history", entries: [], entry: null, corrupt_lines: 0,
+              errors: [{source: "history", message: $message, code: "history_unreadable"}], complete: false}'
+        return 1
+    fi
+    all_entries="$HISTORY_ENTRIES_JSON"
+    local corrupt_json='[]'
+    local complete_json=true
+    if [[ "$HISTORY_CORRUPT_COUNT" -gt 0 ]]; then
+        complete_json=false
+        corrupt_json="$(jq -cn --argjson count "$HISTORY_CORRUPT_COUNT" --arg first "$HISTORY_FIRST_CORRUPT_LINE" \
+            '[{source: "history", code: "history_corrupt_lines",
+               message: "\($count) corrupted history line(s) ignored (first at line \($first))"}]')"
+    fi
     if [[ "$HISTORY_MODE" == "show" ]]; then
         local entry_json="null"
         if [[ -n "$HISTORY_ID" ]]; then
@@ -122,7 +252,8 @@ debup_history_json() {
             entry_json="$(jq -c 'last // null' <<< "$all_entries")"
         fi
         jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson entry "$entry_json" \
-            '{schema: $schema, command: "history", entry: $entry, entries: [], errors: [], complete: true}'
+            --argjson corrupt "$HISTORY_CORRUPT_COUNT" --argjson errors "$corrupt_json" --argjson complete "$complete_json" \
+            '{schema: $schema, command: "history", entry: $entry, entries: [], corrupt_lines: $corrupt, errors: $errors, complete: $complete}'
         if [[ "$entry_json" == "null" ]]; then
             return 1
         fi
@@ -134,7 +265,9 @@ debup_history_json() {
         start_index=$((entry_count - HISTORY_LIMIT))
     fi
     jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson all "$all_entries" --argjson start "$start_index" \
-        '{schema: $schema, command: "history", entry: null, entries: ($all | to_entries | map(select(.key >= $start) | .value)), errors: [], complete: true}'
+        --argjson corrupt "$HISTORY_CORRUPT_COUNT" --argjson errors "$corrupt_json" --argjson complete "$complete_json" \
+        '{schema: $schema, command: "history", entry: null, entries: ($all | to_entries | map(select(.key >= $start) | .value)), corrupt_lines: $corrupt, errors: $errors, complete: $complete}'
+    [[ "$complete_json" == "true" ]]
 }
 
 debup_doctor_collect() {
