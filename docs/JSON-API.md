@@ -28,7 +28,7 @@ example DebAI-Launcher) never parse terminal text. Text mode without
 | Updates | `dbp --json update` (alias `-v`, empty command) | Only available updates; `-d` skips the APT refresh. |
 | Stats | `dbp --json stats` | Counts, cache, catalog size, GitHub quota/network. |
 | Inspect | `dbp --json inspect <owner/repo>` | Downloads the compatible `.deb` and returns metadata, maintainer scripts and file list. |
-| Install (plan) | `dbp --json install <target>` | **Plans only, never applies.** See Transactions below. |
+| Install (plan) | `dbp --json install <target>` | **Plans only, never applies.** `<target>` is an APT name (historical default), `apt:<name>`, `catalog:<catalog-package>`, or an `owner/repo`. See Transactions below. |
 | Install (apply) | `dbp --json install --apply <transaction_id>` | Re-verifies fingerprint/state, then applies. |
 | Update one (plan) | `dbp --json update <package>` | Plan for a tracked package's GitHub update. |
 | Upgrade (plan/apply) | `dbp --json upgrade [--apply <id>]` | Global plan: APT dist-upgrade simulation + per-package subplans. |
@@ -52,6 +52,20 @@ exactly as in text mode), the simulation fingerprint and
 `version_from`. The final stdout line is the envelope
 `{schema, command, action:"plan", plan:{…}, applied:false,
 transaction_id, errors, complete}`.
+
+Targets are resolved once, before planning, and the chosen source is
+recorded in the plan as the additive `requested_source` field (`apt`,
+`catalog` or `github`; `source_to` remains the execution mechanism,
+`apt` or `github`). Without a prefix the historical APT priority is
+kept: a plain name is never switched to the catalog. `apt:<name>`
+selects APT, `catalog:<catalog-package>` selects exactly that catalog
+entry and variant, and `owner/repo` selects GitHub. Any other
+`word:` prefix is refused as `unknown_source_prefix`; these two
+prefixes are the only additions to the closed B1-1 target validation.
+If the requested source cannot satisfy the request, the plan is
+refused with its own named cause and there is no fallback to the other
+source. Apply executes the source recorded in the plan; it never
+resolves the target again.
 
 Apply re-verifies everything before touching the system: plan file
 exists, staged file checksum and metadata still match, the installed
@@ -120,7 +134,9 @@ in any case.
   "state": "installed",          // available | installed | update_available | incompatible
   "protected": false,            // Essential/Protected in dpkg status; null when the status database is unavailable
   "actions": ["remove"],         // install | update | remove
-  "limitations": []
+  "limitations": [],
+  "expected_package": null,      // Debian Package: identity announced by the catalog
+  "catalog_package": null       // catalog entry this result came from
 }
 ```
 
@@ -145,6 +161,19 @@ in any case.
   result: the package name is taken from the repository name, the
   real name is only known after downloading the asset),
   `candidate_unavailable` (APT entry without a candidate version).
+- Catalog results are deduplicated by `(repo, catalog package)`, never
+  by repository alone: all variants of one repository are emitted,
+  each with its own `name` (the catalog package), `expected_package`
+  (the real Debian `Package:` identity) and `catalog_package`.
+  `install catalog:<catalog-package>` selects exactly that variant;
+  a bare variant name keeps the historical APT priority and is never
+  silently redirected to the catalog.
+  When a release carries assets for several variants, only assets
+  carrying that variant's name token are eligible; an asset that
+  cannot be attributed unambiguously is refused (`variant_asset_missing`
+  or `variant_asset_ambiguous`) instead of taking the first compatible
+  one. A repository with several catalog variants is likewise refused
+  as `package_identity_ambiguous` unless the variant is named.
 - APT entries are ranked exactly like the text UI (exact, prefix,
   substring, description) and capped at 50; catalog candidates come
   next (catalog order), then generic GitHub candidates in stars

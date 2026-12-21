@@ -17,9 +17,9 @@ alpha-cli|github|Acme/Alpha
 EOF
 
 actual="$(catalog_search_repositories "$CATALOG" "ALPHA")"
-expected='Acme/Alpha|alpha-app|alpha-deb'
+expected=$'Acme/Alpha|alpha-app|alpha-deb\nAcme/Alpha|alpha-cli|alpha-cli'
 [[ "$actual" == "$expected" ]] || {
-    printf 'FAIL: case-insensitive matching or repository deduplication failed\nExpected: %s\nActual: %s\n' "$expected" "$actual" >&2
+    printf 'FAIL: case-insensitive matching or (repo, package) deduplication failed\nExpected: %s\nActual: %s\n' "$expected" "$actual" >&2
     exit 1
 }
 
@@ -298,6 +298,62 @@ grep -Fq 'fork: (.fork == true)' "$DBP_FILE" || {
 }
 grep -Fq '[ "$repo_fork" = "true" ] && continue' "$DBP_FILE" || {
     printf 'FAIL: search does not skip fork candidates\n' >&2
+    exit 1
+}
+
+# Variant discrimination: every catalog variant keeps its own identity and
+# asset, never the first compatible one.
+cat > "${TEST_DIR}/variants_db.txt" <<'EOF'
+espanso|github|espanso/espanso
+espanso-wayland|github|espanso/espanso
+veracrypt|github|veracrypt/VeraCrypt
+veracrypt-console|github|veracrypt/VeraCrypt
+EOF
+variant_map="$(catalog_variant_map "${TEST_DIR}/variants_db.txt" espanso/espanso)"
+[[ "$variant_map" == $'espanso|\nespanso-wayland|wayland' ]] || {
+    printf 'FAIL: variant token map is not deterministic:\n%s\n' "$variant_map" >&2
+    exit 1
+}
+espanso_assets=$'espanso-debian-wayland-amd64.deb\nespanso-debian-x11-amd64.deb'
+select_variant_deb_asset "$espanso_assets" debian espanso/espanso espanso "${TEST_DIR}/variants_db.txt" || {
+    printf 'FAIL: base variant selection failed: %s\n' "$VARIANT_ASSET_ERROR" >&2
+    exit 1
+}
+[[ "$VARIANT_ASSET" == 'espanso-debian-x11-amd64.deb' ]] || {
+    printf 'FAIL: base variant selected %s\n' "$VARIANT_ASSET" >&2
+    exit 1
+}
+select_variant_deb_asset "$espanso_assets" debian espanso/espanso espanso-wayland "${TEST_DIR}/variants_db.txt" || {
+    printf 'FAIL: wayland variant selection failed: %s\n' "$VARIANT_ASSET_ERROR" >&2
+    exit 1
+}
+[[ "$VARIANT_ASSET" == 'espanso-debian-wayland-amd64.deb' ]] || {
+    printf 'FAIL: wayland variant selected %s\n' "$VARIANT_ASSET" >&2
+    exit 1
+}
+veracrypt_assets=$'veracrypt-1.26.31-Debian-13-arm64.deb\nveracrypt-1.26.31-Ubuntu-24.04-arm64.deb\nveracrypt-console-1.26.31-Debian-13-arm64.deb\nveracrypt-console-1.26.31-Ubuntu-24.04-arm64.deb'
+select_variant_deb_asset "$veracrypt_assets" debian veracrypt/VeraCrypt veracrypt-console "${TEST_DIR}/variants_db.txt" || {
+    printf 'FAIL: console variant selection failed: %s\n' "$VARIANT_ASSET_ERROR" >&2
+    exit 1
+}
+[[ "$VARIANT_ASSET" == 'veracrypt-console-1.26.31-Debian-13-arm64.deb' ]] || {
+    printf 'FAIL: console variant selected %s\n' "$VARIANT_ASSET" >&2
+    exit 1
+}
+if select_variant_deb_asset $'espanso-1-amd64.deb\nespanso-2-amd64.deb' debian espanso/espanso espanso "${TEST_DIR}/variants_db.txt"; then
+    printf 'FAIL: indistinguishable assets were selected silently\n' >&2
+    exit 1
+fi
+[[ "$VARIANT_ASSET_ERROR_CODE" == 'variant_asset_ambiguous' ]] || {
+    printf 'FAIL: indistinguishable assets were not refused as ambiguous: %s\n' "$VARIANT_ASSET_ERROR_CODE" >&2
+    exit 1
+}
+if select_variant_deb_asset $'veracrypt-1.26.31-Debian-13-arm64.deb\nveracrypt-1.26.31-Debian-12-arm64.deb' debian veracrypt/VeraCrypt veracrypt "${TEST_DIR}/variants_db.txt"; then
+    printf 'FAIL: two same-distro assets were selected silently\n' >&2
+    exit 1
+fi
+[[ "$VARIANT_ASSET_ERROR_CODE" == 'variant_asset_ambiguous' ]] || {
+    printf 'FAIL: same-distro ambiguity was not named: %s\n' "$VARIANT_ASSET_ERROR_CODE" >&2
     exit 1
 }
 

@@ -77,7 +77,7 @@ catalog_search_repositories() {
     [[ -n "$query" ]] || return 0
 
     catalog_scan "$catalog_file" "$query" |
-        awk -F'|' '!seen[tolower($1)]++ && count < 10 { print; count++ }'
+        awk -F'|' '!seen[tolower($1 "|" $2)]++ && count < 10 { print; count++ }'
     status=("${PIPESTATUS[@]}")
     return "${status[0]}"
 }
@@ -119,7 +119,7 @@ catalog_resolve_identity() {
         package_matches="$(catalog_identity_for_package "$catalog_file" "$package" | sort -u)"
         count="$(awk 'NF { n++ } END { print n + 0 }' <<< "$package_matches")"
         if [[ "$count" -gt 1 ]]; then
-            CATALOG_IDENTITY_ERROR="catalog package $package maps to several Debian identities"
+            CATALOG_IDENTITY_ERROR="$(printf "${MSG_CATALOG_PACKAGE_AMBIGUOUS:-catalog package %s maps to several Debian identities}" "$package")"
             CATALOG_IDENTITY_ERROR_CODE="package_identity_ambiguous"
             return 1
         fi
@@ -127,8 +127,8 @@ catalog_resolve_identity() {
             CATALOG_IDENTITY_PACKAGE="$package"
             CATALOG_IDENTITY_REPO="${package_matches%%|*}"
             CATALOG_IDENTITY_EXPECTED="${package_matches#*|}"
-            if [[ "${CATALOG_IDENTITY_REPO,,}" != "${repo,,}" ]]; then
-                CATALOG_IDENTITY_ERROR="catalog package $package belongs to $CATALOG_IDENTITY_REPO, not $repo"
+            if [[ -n "$repo" && "${CATALOG_IDENTITY_REPO,,}" != "${repo,,}" ]]; then
+                CATALOG_IDENTITY_ERROR="$(printf "${MSG_CATALOG_PACKAGE_REPO_MISMATCH:-catalog package %s belongs to %s, not %s}" "$package" "$CATALOG_IDENTITY_REPO" "$repo")"
                 CATALOG_IDENTITY_ERROR_CODE="package_identity_mismatch"
                 CATALOG_IDENTITY_PACKAGE=""
                 CATALOG_IDENTITY_REPO=""
@@ -141,7 +141,7 @@ catalog_resolve_identity() {
 
     count="$(awk 'NF { n++ } END { print n + 0 }' <<< "$repo_matches")"
     if [[ "$count" -gt 1 ]]; then
-        CATALOG_IDENTITY_ERROR="repository $repo has several catalog variants; select one by catalog package name"
+        CATALOG_IDENTITY_ERROR="$(printf "${MSG_CATALOG_REPO_AMBIGUOUS:-repository %s has several catalog variants; select one by catalog package name}" "$repo")"
         CATALOG_IDENTITY_ERROR_CODE="package_identity_ambiguous"
         return 1
     fi
@@ -151,6 +151,120 @@ catalog_resolve_identity() {
         CATALOG_IDENTITY_EXPECTED="${repo_matches#*|}"
     fi
     return 0
+}
+
+# Variant discrimination inside one repository. Variants of a repository are
+# told apart by the suffix each package name carries after the longest common
+# prefix of all its catalog package names (espanso -> "", espanso-wayland ->
+# "wayland"; episteme -> "", episteme-oss -> "oss"). Asset matching treats
+# '-', '_' and '.' as the same separator and requires the token on component
+# boundaries, so "term" matches icy_term but not a random "terminal" asset.
+catalog_variant_map() {
+    local catalog_file="$1"
+    local repo="$2"
+    local packages=""
+
+    packages="$(catalog_identities_for_repo "$catalog_file" "$repo" | cut -d'|' -f1 | sort -u)"
+    [[ -n "$packages" ]] || return 0
+
+    awk '
+        { names[NR] = $0 }
+        END {
+            if (NR == 0) exit
+            prefix = names[1]
+            for (i = 2; i <= NR; i++) {
+                candidate = names[i]
+                max = (length(prefix) < length(candidate) ? length(prefix) : length(candidate))
+                j = 0
+                while (j < max && substr(prefix, j + 1, 1) == substr(candidate, j + 1, 1)) j++
+                prefix = substr(prefix, 1, j)
+            }
+            for (i = 1; i <= NR; i++) {
+                token = substr(names[i], length(prefix) + 1)
+                sub(/^[-_.]+/, "", token)
+                print names[i] "|" token
+            }
+        }
+    ' <<< "$packages"
+}
+
+variant_token_matches_asset() {
+    local token="${1,,}"
+    local asset="${2,,}"
+    local needle="" haystack=""
+
+    [[ -n "$token" ]] || return 1
+    needle="-${token}-"
+    haystack="-${asset}-"
+    needle="${needle//_/-}"
+    needle="${needle//./-}"
+    haystack="${haystack//_/-}"
+    haystack="${haystack//./-}"
+    [[ "$haystack" == *"$needle"* ]]
+}
+
+# Choose exactly one architecture-compatible asset for a catalog variant.
+# Sets VARIANT_ASSET on success, or VARIANT_ASSET_ERROR(_CODE) on refusal:
+# variant_asset_missing when no asset carries the variant, and
+# variant_asset_ambiguous when several remain without a unique distro match.
+select_variant_deb_asset() {
+    local assets="$1"
+    local distro_pref="${2,,}"
+    local repo="$3"
+    local package="${4:-}"
+    local catalog_file="$5"
+
+    VARIANT_ASSET=""
+    VARIANT_ASSET_ERROR=""
+    VARIANT_ASSET_ERROR_CODE=""
+
+    local variant_map="" token="" sibling_tokens="" sibling="" asset=""
+    local -a candidates=() preferred=()
+    variant_map="$(catalog_variant_map "$catalog_file" "$repo")"
+    if [[ -n "$package" && -n "$variant_map" ]]; then
+        token="$(awk -F'|' -v want="$package" '$1 == want { print $2; exit }' <<< "$variant_map")"
+        sibling_tokens="$(awk -F'|' -v want="$package" '$1 != want && $2 != "" { print $2 }' <<< "$variant_map")"
+    fi
+
+    while IFS= read -r asset; do
+        [[ -n "$asset" ]] || continue
+        if [[ -n "$token" ]]; then
+            variant_token_matches_asset "$token" "$asset" || continue
+        elif [[ -n "$sibling_tokens" ]]; then
+            local clashes=false
+            while IFS= read -r sibling; do
+                [[ -n "$sibling" ]] || continue
+                if variant_token_matches_asset "$sibling" "$asset"; then
+                    clashes=true
+                    break
+                fi
+            done <<< "$sibling_tokens"
+            [[ "$clashes" == "false" ]] || continue
+        fi
+        candidates+=("$asset")
+    done <<< "$assets"
+
+    if [[ "${#candidates[@]}" -eq 0 ]]; then
+        VARIANT_ASSET_ERROR="${MSG_VARIANT_ASSET_MISSING:-no .deb asset matches the requested catalog variant}"
+        VARIANT_ASSET_ERROR_CODE="variant_asset_missing"
+        return 1
+    fi
+    if [[ "${#candidates[@]}" -eq 1 ]]; then
+        VARIANT_ASSET="${candidates[0]}"
+        return 0
+    fi
+    if [[ -n "$distro_pref" ]]; then
+        for asset in "${candidates[@]}"; do
+            [[ "${asset,,}" == *"$distro_pref"* ]] && preferred+=("$asset")
+        done
+    fi
+    if [[ "${#preferred[@]}" -eq 1 ]]; then
+        VARIANT_ASSET="${preferred[0]}"
+        return 0
+    fi
+    VARIANT_ASSET_ERROR="${MSG_VARIANT_ASSET_AMBIGUOUS:-several .deb assets match the requested catalog variant and architecture}"
+    VARIANT_ASSET_ERROR_CODE="variant_asset_ambiguous"
+    return 1
 }
 
 rank_apt_results() {
