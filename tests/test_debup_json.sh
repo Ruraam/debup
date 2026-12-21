@@ -244,7 +244,11 @@ case "$url" in
         emit '{"total_count":3,"items":[{"full_name":"fastfetch-cli/fastfetch","fork":false,"stargazers_count":100,"description":"Fastfetch upstream description"},{"full_name":"someone/fastfetch-fork","fork":true,"stargazers_count":5,"description":"A fork"},{"full_name":"veeso/termscp","fork":false,"stargazers_count":50,"description":"terminal file transfer"}]}' 200
         ;;
     *api.github.com/repos/fastfetch-cli/fastfetch/releases/latest*)
-        emit '{"id":111,"tag_name":"2.72.0","assets":[{"name":"fastfetch-linux-aarch64-polyfilled.deb","size":1556270,"browser_download_url":"https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/fastfetch-linux-aarch64-polyfilled.deb"},{"name":"fastfetch-linux-x86_64-polyfilled.deb","size":1600000,"browser_download_url":"https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/fastfetch-linux-x86_64-polyfilled.deb"},{"name":"fastfetch-linux-armhf-polyfilled.deb","size":1500000,"browser_download_url":"https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/fastfetch-linux-armhf-polyfilled.deb"},{"name":"fastfetch-linux-i686-polyfilled.deb","size":1400000,"browser_download_url":"https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/fastfetch-linux-i686-polyfilled.deb"}]}' 200
+        if [[ "${FAKE_BAD_TAG:-}" == "1" ]]; then
+            emit '{"id":111,"tag_name":"!!","assets":[]}' 200
+        else
+            emit '{"id":111,"tag_name":"2.72.0","assets":[{"name":"fastfetch-linux-aarch64-polyfilled.deb","size":1556270,"browser_download_url":"https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/fastfetch-linux-aarch64-polyfilled.deb"},{"name":"fastfetch-linux-x86_64-polyfilled.deb","size":1600000,"browser_download_url":"https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/fastfetch-linux-x86_64-polyfilled.deb"},{"name":"fastfetch-linux-armhf-polyfilled.deb","size":1500000,"browser_download_url":"https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/fastfetch-linux-armhf-polyfilled.deb"},{"name":"fastfetch-linux-i686-polyfilled.deb","size":1400000,"browser_download_url":"https://github.com/fastfetch-cli/fastfetch/releases/download/2.72.0/fastfetch-linux-i686-polyfilled.deb"}]}' 200
+        fi
         ;;
     *api.github.com/repos/veeso/termscp/releases/latest*)
         if [[ "${FAKE_403_REPO:-}" == "veeso/termscp" ]]; then
@@ -308,7 +312,7 @@ run_cli() {
         FAKE_APT_PURGE_REMOVALS="${FAKE_APT_PURGE_REMOVALS:-}" APT_PURGED_LOG="${APT_PURGED_LOG:-}" \
         FAKE_APT_ORPHAN_MARKER="${FAKE_APT_ORPHAN_MARKER:-}" FAKE_APT_SIMULATE_FAIL="${FAKE_APT_SIMULATE_FAIL:-}" \
         FAKE_APT_FAIL="${FAKE_APT_FAIL:-}" ROOTFS="${ROOTFS:-}" DEBUP_TEST_MODE="${DEBUP_TEST_MODE:-}" \
-        FAKE_HELD_PACKAGES="${FAKE_HELD_PACKAGES:-}" \
+        FAKE_HELD_PACKAGES="${FAKE_HELD_PACKAGES:-}" FAKE_BAD_TAG="${FAKE_BAD_TAG:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" < "$stdin_file"
     CLI_RC=$?
     set -e
@@ -1000,6 +1004,81 @@ run_text /dev/null remove --yes termscp
 [[ "$TEXT_RC" -ne 0 ]] || fail "text remove reported success after a failed purge"
 jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.action == "remove" and .success == false' >/dev/null || fail "failed text remove history entry missing"
 FAKE_APT_FAIL=""
+
+# --- upgrade completeness, resume and recursive cancel -------------------------------
+rewrite_plan() {
+    local id="$1" filter="$2"
+    jq "$filter" "$TEST_DIR/plans/$id.json" > "$TEST_DIR/plans/$id.tmp" || fail "rewrite $id"
+    chmod 600 "$TEST_DIR/plans/$id.tmp"
+    mv -f -- "$TEST_DIR/plans/$id.tmp" "$TEST_DIR/plans/$id.json"
+}
+
+saved_sources="$(cat "$TEST_DIR/etc/debup/sources.list")"
+printf '%s\n' 'termscp|veeso/termscp' 'ghostpkg|owner/ghost' 'malformed-only' 'fastfetch|fastfetch-cli/fastfetch' > "$TEST_DIR/etc/debup/sources.list"
+FAKE_403_REPO="veeso/termscp"
+FAKE_BAD_TAG=1
+run_json --json upgrade
+[[ "$JSON_RC" -eq 1 ]] || fail "incomplete upgrade plan exit code $JSON_RC"
+jq_assert '.complete == false and .plan.complete == false' "incomplete upgrade envelope"
+jq_assert '.plan.subplan_errors | contains("termscp") and contains("ghostpkg") and contains("malformed") and contains("fastfetch")' "incomplete upgrade causes must be named"
+incomplete_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_json --json upgrade --apply "$incomplete_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "incomplete upgrade apply exit code $JSON_RC"
+jq_assert '.errors[0].code == "plan_incomplete"' "incomplete upgrade apply envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "incomplete upgrade reached APT"
+FAKE_403_REPO=""
+FAKE_BAD_TAG=""
+printf '%s\n' "$saved_sources" > "$TEST_DIR/etc/debup/sources.list"
+printf 'fastfetch|fastfetch-cli/fastfetch\n' >> "$TEST_DIR/etc/debup/sources.list"
+
+run_json --json upgrade
+[[ "$JSON_RC" -eq 0 ]] || fail "resume upgrade plan exit code $JSON_RC"
+resume_main="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+mapfile -t resume_subs < <(jq -r '.subplans[]' "$TEST_DIR/plans/$resume_main.json")
+[[ "${#resume_subs[@]}" -ge 2 ]] || fail "resume test needs at least two subplans"
+resume_first="${resume_subs[0]}"
+resume_second="${resume_subs[1]}"
+resume_second_pkg="$(jq -r '.package' "$TEST_DIR/plans/$resume_second.json")"
+cp "$TEST_DIR/plans/$resume_second.json" "$TEST_DIR/resume-second-backup.json"
+rewrite_plan "$resume_second" '.simulate_sha256 = ("0" * 64)'
+dist_before="$(awk 'index($0, "--no-remove dist-upgrade") { n++ } END { print n + 0 }' "$TEST_DIR/apt.log")"
+run_json --json upgrade --apply "$resume_main"
+[[ "$JSON_RC" -eq 1 ]] || fail "interrupted upgrade apply exit code $JSON_RC"
+jq_assert '.errors[0].message | contains("can be resumed") and contains("'"$resume_second_pkg"'")' "interrupted upgrade names the package and resume"
+[[ -f "$TEST_DIR/plans/$resume_main.json" ]] || fail "interrupted upgrade deleted the main plan"
+jq -e '.apt_phase_complete == true and (.applied_subplans | length) == 1' "$TEST_DIR/plans/$resume_main.json" >/dev/null || fail "upgrade progress was not persisted"
+[[ ! -e "$TEST_DIR/plans/$resume_first.json" ]] || fail "applied subplan was not consumed"
+[[ "$(awk 'index($0, "--no-remove dist-upgrade") { n++ } END { print n + 0 }' "$TEST_DIR/apt.log")" -eq $((dist_before + 1)) ]] || fail "dist-upgrade count after interruption"
+cp "$TEST_DIR/resume-second-backup.json" "$TEST_DIR/plans/$resume_second.json"
+chmod 600 "$TEST_DIR/plans/$resume_second.json"
+run_json --json upgrade --apply "$resume_main"
+[[ "$JSON_RC" -eq 0 ]] || fail "upgrade resume exit code $JSON_RC"
+[[ ! -e "$TEST_DIR/plans/$resume_main.json" ]] || fail "completed resumed upgrade kept the main plan"
+[[ ! -e "$TEST_DIR/plans/$resume_second.json" ]] || fail "completed resumed upgrade kept the second subplan"
+[[ "$(awk 'index($0, "--no-remove dist-upgrade") { n++ } END { print n + 0 }' "$TEST_DIR/apt.log")" -eq $((dist_before + 1)) ]] || fail "resume ran dist-upgrade again"
+
+run_json --json upgrade
+cancel_main="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+mapfile -t cancel_subs < <(jq -r '.subplans[]' "$TEST_DIR/plans/$cancel_main.json")
+[[ "${#cancel_subs[@]}" -gt 0 ]] || fail "cancel test needs subplans"
+run_json --json plan --cancel "$cancel_main"
+[[ "$JSON_RC" -eq 0 ]] || fail "upgrade cancel exit code $JSON_RC"
+for sub_id in "${cancel_subs[@]}"; do
+    [[ ! -e "$TEST_DIR/plans/$sub_id.json" && ! -e "$TEST_DIR/plans/$sub_id.deb" ]] || fail "cancel left subplan $sub_id"
+done
+[[ ! -e "$TEST_DIR/plans/$cancel_main.json" ]] || fail "cancel left the main plan"
+
+run_json --json upgrade
+partial_main="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+mapfile -t partial_subs < <(jq -r '.subplans[]' "$TEST_DIR/plans/$partial_main.json")
+rewrite_plan "$partial_main" '.apt_phase_complete = true'
+run_json --json plan --cancel "$partial_main"
+[[ "$JSON_RC" -eq 1 ]] || fail "cancel of a started upgrade exit code $JSON_RC"
+jq_assert '.errors[0].code == "plan_partially_applied" and (.errors[0].message | contains("applied subplans"))' "cancel of a started upgrade envelope"
+[[ -f "$TEST_DIR/plans/$partial_main.json" && -f "$TEST_DIR/plans/${partial_subs[0]}.json" ]] || fail "cancel of a started upgrade deleted files"
+rewrite_plan "$partial_main" '.apt_phase_complete = false'
+run_json --json plan --cancel "$partial_main"
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"
