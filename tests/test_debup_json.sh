@@ -211,6 +211,8 @@ if [[ "${1:-}" == "showhold" ]]; then
     for p in ${FAKE_HELD_PACKAGES:-lockedpkg}; do
         printf '%s\n' "$p"
     done
+elif [[ "${FAKE_APTMARK_FAIL:-}" == "1" ]]; then
+    exit 1
 fi
 exit 0
 FAKE
@@ -321,7 +323,7 @@ run_cli() {
         FAKE_APT_FAIL="${FAKE_APT_FAIL:-}" ROOTFS="${ROOTFS:-}" DEBUP_TEST_MODE="${DEBUP_TEST_MODE:-}" \
         FAKE_HELD_PACKAGES="${FAKE_HELD_PACKAGES:-}" FAKE_BAD_TAG="${FAKE_BAD_TAG:-}" \
         DEBUP_LOCK_FILE="${DEBUP_LOCK_FILE:-}" DEBUP_LOCK_TIMEOUT="${DEBUP_LOCK_TIMEOUT:-}" \
-        HOSTILE_MARKER="${HOSTILE_MARKER:-}" \
+        HOSTILE_MARKER="${HOSTILE_MARKER:-}" FAKE_APTMARK_FAIL="${FAKE_APTMARK_FAIL:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" < "$stdin_file"
     CLI_RC=$?
     set -e
@@ -1117,7 +1119,8 @@ run_text /dev/null help
 [[ "$TEXT_RC" -eq 0 ]] || fail "help without a config directory exit code $TEXT_RC"
 [[ ! -e "$TEST_DIR/etc/debup" ]] || fail "help wrote the config directory"
 run_text /dev/null search fastfetch
-[[ "$TEXT_RC" -eq 0 ]] || fail "search without a config directory exit code $TEXT_RC"
+# Cancelling the selection (3) is fine here: this checks startup, not the choice.
+[[ "$TEXT_RC" -eq 0 || "$TEXT_RC" -eq 3 ]] || fail "search without a config directory exit code $TEXT_RC"
 run_text /dev/null stats
 [[ "$TEXT_RC" -eq 0 ]] || fail "stats without a config directory exit code $TEXT_RC"
 [[ ! -e "$TEST_DIR/etc/debup" ]] || fail "read command wrote the config directory"
@@ -1155,6 +1158,33 @@ run_text /dev/null help
 DEBUP_TEST_MODE=1
 TEST_PATH_OVERRIDE=""
 unset HOSTILE_MARKER
+
+# --- honest text exit codes and summaries --------------------------------------------
+FAKE_APTMARK_FAIL=1
+run_text /dev/null pin termscp
+[[ "$TEXT_RC" -ne 0 ]] || fail "failed pin exited 0"
+grep -q 'Failed to pin' "$ERR_FILE" || fail "failed pin did not report the failure"
+run_text /dev/null unpin termscp
+[[ "$TEXT_RC" -ne 0 ]] || fail "failed unpin exited 0"
+grep -q 'Failed to unpin' "$ERR_FILE" || fail "failed unpin did not report the failure"
+FAKE_APTMARK_FAIL=""
+
+run_text /dev/null search fastfetch
+[[ "$TEXT_RC" -eq 3 ]] || fail "cancelled search exit code $TEXT_RC"
+
+printf 'termscp|veeso/termscp\nfastfetch|fastfetch-cli/fastfetch\n' > "$TEST_DIR/etc/debup/sources.list"
+printf 'n\nn\nn\n' > "$text_stdin"
+run_text "$text_stdin" upgrade
+[[ "$TEXT_RC" -eq 3 ]] || fail "cancelled upgrade exit code $TEXT_RC"
+grep -q '2 canceled' "$OUT_FILE" || fail "cancelled upgrade summary is not honest"
+
+FAKE_403_REPO="veeso/termscp"
+printf 'n\nn\n' > "$text_stdin"
+run_text "$text_stdin" upgrade
+[[ "$TEXT_RC" -eq 1 ]] || fail "mixed upgrade exit code $TEXT_RC"
+grep -q '1 canceled' "$OUT_FILE" || fail "mixed upgrade did not count the cancellation"
+grep -q '1 failed' "$OUT_FILE" || fail "mixed upgrade did not count the failure"
+FAKE_403_REPO=""
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"

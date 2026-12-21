@@ -1411,7 +1411,7 @@ debup_search() {
 
     local raw_input=""
     prompt_read raw_input "${MSG_PROMPT_SELECT_NUM:-Enter package numbers (e.g. 1 2 3 or 1-3) [default: cancel]: }" || raw_input=""
-    [ -z "$raw_input" ] && { echo -e "${CYAN}${MSG_OP_CANCELED}${NC}"; return 0; }
+    [ -z "$raw_input" ] && { echo -e "${CYAN}${MSG_OP_CANCELED}${NC}"; return 3; }
 
     local selected_output
     if ! selected_output=$(parse_search_selection "$raw_input" "$total_options"); then
@@ -1430,6 +1430,16 @@ debup_search() {
         echo -e "${BLUE}---------------------------------------${NC}"
 
         if [ "$selected_type" = "APT" ]; then
+            local search_hold_rc=1
+            if debup_package_is_held "$selected_target"; then search_hold_rc=0; else search_hold_rc=$?; fi
+            if [[ "$search_hold_rc" -eq 0 ]]; then
+                printf "${YELLOW}%b${NC}\n" "$(printf "${MSG_PACKAGE_HELD:-Package %s is held; run 'debup unpin %s' first.}" "$selected_target" "$selected_target")"
+                continue
+            fi
+            if [[ "$search_hold_rc" -eq 2 ]]; then
+                install_failed=1
+                continue
+            fi
             printf "${BLUE}::${NC} ${CYAN}%b${NC}\n" "$(printf "$MSG_APT_INSTALLING" "${BOLD}${selected_target}${NC}${CYAN}")"
             if ! install_apt_package "$selected_target" true; then
                 install_failed=1
@@ -4689,6 +4699,8 @@ case "$1" in
         updated_count=0
         total_count=0
         failed_count=0
+        canceled_count=0
+        current_count=0
 
         while IFS='|' read -u 3 -r pkg repo || [ -n "$pkg" ]; do
             [[ "$pkg" =~ ^#.* ]] && continue
@@ -4705,23 +4717,24 @@ case "$1" in
                 updated_count=$((updated_count + 1))
             elif [ "$status" -eq 1 ]; then
                 failed_count=$((failed_count + 1))
+            elif [ "$status" -eq 3 ]; then
+                canceled_count=$((canceled_count + 1))
+            else
+                current_count=$((current_count + 1))
             fi
         done 3< "$SOURCES_FILE"
 
         echo -e "${BLUE}---------------------------------------${NC}"
         if [ "$failed_count" -gt 0 ]; then
             printf "${YELLOW}⚠ %d tracked GitHub package(s) could not be updated or verified.\n${NC}" "$failed_count" >&2
-        elif [ "$updated_count" -gt 0 ]; then
-            if [ "$DRY_RUN" = "true" ]; then
-                printf "${YELLOW}%b${NC}\n" "$(printf "$MSG_DRY_UPGRADE_SUMMARY" "$updated_count" "$total_count")"
-            else
-                printf "${GREEN}%b${NC}\n" "$(printf "$MSG_UPGRADE_SUMMARY" "$updated_count" "$total_count")"
-            fi
-        elif [ "$upgrade_held_count" -eq 0 ]; then
-            printf "${GREEN}%b${NC}\n" "$(printf "$MSG_ALL_UP_TO_DATE" "$total_count")"
         fi
+        printf "${GREEN}%b${NC}\n" "$(printf "${MSG_UPGRADE_COUNTS:-Summary: %s updated, %s up to date, %s canceled, %s held, %s failed.}" \
+            "$updated_count" "$current_count" "$canceled_count" "$upgrade_held_count" "$failed_count")"
         if [ "$apt_upgrade_failed" -eq 1 ] || [ "$failed_count" -gt 0 ]; then
             exit 1
+        fi
+        if [ "$canceled_count" -gt 0 ]; then
+            exit 3
         fi
         ;;
 
@@ -4764,6 +4777,9 @@ case "$1" in
         fi
         if $ELEVATE apt-mark hold "$PKG"; then
             printf "${GREEN}%b${NC}\n" "$(printf "$MSG_PIN_SUCCESS" "${PKG}")"
+        else
+            printf "${RED}✖ %b${NC}\n" "$(printf "${MSG_PIN_FAIL:-Failed to pin %s.}" "${PKG}")" >&2
+            exit 1
         fi
         ;;
 
@@ -4782,6 +4798,9 @@ case "$1" in
         fi
         if $ELEVATE apt-mark unhold "$PKG"; then
             printf "${GREEN}%b${NC}\n" "$(printf "$MSG_UNPIN_SUCCESS" "${PKG}")"
+        else
+            printf "${RED}✖ %b${NC}\n" "$(printf "${MSG_UNPIN_FAIL:-Failed to unpin %s.}" "${PKG}")" >&2
+            exit 1
         fi
         ;;
 
