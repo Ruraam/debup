@@ -14,12 +14,6 @@ cat > "$CATALOG" <<'EOF'
 alpha-app|github|Acme/Alpha|alpha-deb
 shared-tool|github|Acme/Shared
 alpha-cli|github|Acme/Alpha
-direct-alpha|direct|https://example.org/alpha.deb
-malformed|github
-invalid-repo|github|not a valid repository
-uppercase-name|GITHUB|Acme/Uppercase
-invalid-package-map|github|Acme/Invalid|INVALID_NAME
-extra-field|github|Acme/Extra|valid-name|unexpected
 EOF
 
 actual="$(catalog_search_repositories "$CATALOG" "ALPHA")"
@@ -36,20 +30,14 @@ actual="$(catalog_search_repositories "$CATALOG" "acme")"
 }
 
 actual="$(catalog_search_repositories "$CATALOG" "shared")"
-[[ "$actual" == 'Acme/Shared|shared-tool|' ]] || {
+[[ "$actual" == 'Acme/Shared|shared-tool|shared-tool' ]] || {
     printf 'FAIL: repository-name matching failed: %s\n' "$actual" >&2
     exit 1
 }
 
 actual="$(catalog_search_repositories "$CATALOG" "shared-tool")"
-[[ "$actual" == 'Acme/Shared|shared-tool|' ]] || {
-    printf 'FAIL: legacy three-field entries must keep an empty expected package identity: %s\n' "$actual" >&2
-    exit 1
-}
-
-actual="$(catalog_search_repositories "$CATALOG" "invalid-package-map")"
-[[ -z "$actual" ]] || {
-    printf 'FAIL: invalid Debian package identity mapping was accepted: %s\n' "$actual" >&2
+[[ "$actual" == 'Acme/Shared|shared-tool|shared-tool' ]] || {
+    printf 'FAIL: an entry without an explicit field must default to its catalog name: %s\n' "$actual" >&2
     exit 1
 }
 
@@ -59,11 +47,52 @@ actual="$(catalog_search_repositories "$CATALOG" '[')"
     exit 1
 }
 
-actual="$(catalog_search_repositories "${TEST_DIR}/missing.txt" "alpha")"
-[[ -z "$actual" ]] || {
-    printf 'FAIL: missing catalog should return no candidates\n' >&2
+set +e
+actual="$(catalog_search_repositories "${TEST_DIR}/missing.txt" "alpha" 2>"${TEST_DIR}/missing.err")"
+missing_status=$?
+set -e
+[[ "$missing_status" -eq 2 && -z "$actual" ]] || {
+    printf 'FAIL: missing catalog must be refused with a named cause (status %s)\n' "$missing_status" >&2
     exit 1
 }
+grep -q 'catalog_unreadable' "${TEST_DIR}/missing.err" || {
+    printf 'FAIL: missing catalog refusal did not name its cause\n' >&2
+    exit 1
+}
+
+# Malformed entries are rejected with a named cause, never silently skipped.
+cat > "${TEST_DIR}/malformed_db.txt" <<'EOF'
+malformed|github
+invalid-repo|github|not a valid repository
+uppercase-name|GITHUB|Acme/Uppercase
+invalid-package-map|github|Acme/Invalid|INVALID_NAME
+extra-field|github|Acme/Extra|valid-name|unexpected
+direct-alpha|direct|https://example.org/alpha.deb
+EOF
+set +e
+actual="$(catalog_search_repositories "${TEST_DIR}/malformed_db.txt" "alpha" 2>"${TEST_DIR}/malformed.err")"
+malformed_status=$?
+set -e
+[[ "$malformed_status" -eq 1 ]] || {
+    printf 'FAIL: malformed catalog did not report an incomplete read (status %s)\n' "$malformed_status" >&2
+    exit 1
+}
+[[ -z "$actual" ]] || {
+    printf 'FAIL: malformed entries were exposed as catalog candidates: %s\n' "$actual" >&2
+    exit 1
+}
+for cause in \
+    'catalog_entry_malformed: line 1' \
+    'catalog_entry_malformed: line 2' \
+    'catalog_entry_malformed: line 3' \
+    'catalog_expected_package_invalid: line 4' \
+    'catalog_entry_malformed: line 5' \
+    'catalog_entry_malformed: line 6'; do
+    grep -Fq "$cause" "${TEST_DIR}/malformed.err" || {
+        printf 'FAIL: malformed catalog did not report %s\n--- stderr ---\n%s\n' "$cause" "$(cat "${TEST_DIR}/malformed.err")" >&2
+        exit 1
+    }
+done
 
 actual="$(parse_search_selection '1 3-4,2 1' 5)"
 expected=$'1\n3\n4\n2'

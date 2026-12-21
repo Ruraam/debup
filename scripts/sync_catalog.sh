@@ -93,12 +93,15 @@ for recipe in "${recipe_files[@]}"; do
 
     if [[ -n "$github_repo" && "$github_repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
         mapped_identity="${expected_package_mappings[$package_name]:-}"
+        expected_deb_package="$package_name"
         if [[ "$mapped_identity" == "${github_repo}|"* ]]; then
             expected_deb_package="${mapped_identity#*|}"
-            printf '%s|github|%s|%s\n' "$package_name" "$github_repo" "$expected_deb_package" >> "$TMP_CATALOG"
-        else
-            printf '%s|github|%s\n' "$package_name" "$github_repo" >> "$TMP_CATALOG"
         fi
+        # The Debian Package: identity is always written explicitly. It
+        # defaults to the catalog name; curated_db.txt's fourth field pins it
+        # when the real package is named differently, and the mapping above
+        # preserves that pin across regenerations.
+        printf '%s|github|%s|%s\n' "$package_name" "$github_repo" "$expected_deb_package" >> "$TMP_CATALOG"
         arch_list="$(sed -n "s/^ARCHS_SUPPORTED=[\"']\([a-z0-9 ]*\)[\"'].*/\1/p" "$recipe" | awk 'NR == 1')"
         if [[ -n "$arch_list" ]]; then
             arch_list="$(printf '%s' "$arch_list" | sed 's/\bi686\b/i386/g' | awk '{ for (i = 1; i <= NF; i++) if (!seen[$i]++) printf "%s%s", (out ? " " : ""), $i, out = 1 } END { print "" }')"
@@ -126,7 +129,9 @@ done
 # preserves the previous catalog.
 EXTRAS_FILE="${REPO_ROOT}/curated_extras.txt"
 if [[ -r "$EXTRAS_FILE" ]]; then
-    awk -F'|' '/^[[:space:]]*(#|$)/ { next } NF == 5 { if ($4 == "") print $1 "|" $2 "|" $3; else print } NF != 5 { print }' "$EXTRAS_FILE" >> "$TMP_CATALOG"
+    awk -F'|' '/^[[:space:]]*(#|$)/ { next }
+        NF == 5 { print $1 "|" $2 "|" $3 "|" ($4 == "" ? $1 : $4) }
+        NF != 5 { print }' "$EXTRAS_FILE" >> "$TMP_CATALOG"
     awk -F'|' '/^[[:space:]]*(#|$)/ { next } NF == 5 && $5 != "" { print $1 "\t" $5 }' "$EXTRAS_FILE" >> "$TMP_ARCH"
 fi
 

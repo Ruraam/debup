@@ -188,3 +188,4 @@ MSG_RETRY_WITH_DEPS="Installation wird mit aufgelösten Abhängigkeiten wiederho
 MSG_PIN_FAIL="Paket %s konnte nicht gehalten werden."
 MSG_UNPIN_FAIL="Paket %s konnte nicht freigegeben werden."
 MSG_UPGRADE_COUNTS="Zusammenfassung: %s aktualisiert, %s aktuell, %s abgebrochen, %s gehalten, %s fehlgeschlagen."
+MSG_IDENTITY_MAPPING_HINT="Katalogzuordnung aktualisieren: %s|github|%s|%s"

@@ -188,3 +188,4 @@ MSG_RETRY_WITH_DEPS="Nuovo tentativo di installazione con le dipendenze risolte.
 MSG_PIN_FAIL="Impossibile bloccare %s."
 MSG_UNPIN_FAIL="Impossibile sbloccare %s."
 MSG_UPGRADE_COUNTS="Riepilogo: %s aggiornati, %s già aggiornati, %s annullati, %s bloccati, %s falliti."
+MSG_IDENTITY_MAPPING_HINT="Aggiorna la mappatura del catalogo: %s|github|%s|%s"

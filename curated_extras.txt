@@ -1,7 +1,10 @@
 # Maintainer-curated Debup catalog extras not carried by deb-get.
 # Merged into curated_db.txt by scripts/sync_catalog.sh and validated
 # like every generated entry. Format:
-# <package>|github|<owner>/<repo>[|<expected-package>|<arch list>]
-# The arch list (space-separated) is routed to curated_arch.txt.
-uraam|github|Ruraam/Uraam||all
-ulpm|github|Ruraam/ulpm||all
+# <package>|github|<owner>/<repo>|<expected Debian Package:>|<arch list>
+# The expected package defaults to <package> when left empty; it is the
+# real Package: field of the published .deb (verified against the release
+# artifact, never guessed). The arch list (space-separated) is routed to
+# curated_arch.txt.
+uraam|github|Ruraam/Uraam|uraam|all
+ulpm|github|Ruraam/ulpm|ulpm|all

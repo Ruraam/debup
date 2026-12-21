@@ -778,6 +778,7 @@ check_and_update() {
     local ASSUME_YES="$3"
     local EXPECTED_RELEASE_ID="${4:-}"
     local EXPECTED_ASSET="${5:-}"
+    local CATALOG_PACKAGE="${6:-}"
 
     local hold_rc=1
     if debup_package_is_held "$PKG_NAME"; then hold_rc=0; else hold_rc=$?; fi
@@ -808,6 +809,19 @@ check_and_update() {
     if ! debup_valid_repo_slug "$repo_path"; then
         echo -e "${RED}✖ Invalid GitHub repository identifier.${NC}" >&2
         return 1
+    fi
+
+    # The catalog identity is resolved before any download: the .deb must
+    # declare the Package: the user confirmed, not merely a name derived from
+    # the repository or the asset filename.
+    local catalog_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
+    local deb_expected_package="$PKG_NAME"
+    if ! catalog_resolve_identity "$catalog_file" "$repo_path" "$CATALOG_PACKAGE"; then
+        printf "${RED}✖ %s (%s)${NC}\n" "$CATALOG_IDENTITY_ERROR" "$CATALOG_IDENTITY_ERROR_CODE" >&2
+        return 1
+    fi
+    if [[ -n "$CATALOG_IDENTITY_EXPECTED" ]]; then
+        deb_expected_package="$CATALOG_IDENTITY_EXPECTED"
     fi
 
     if [[ -n "$EXPECTED_RELEASE_ID" ]]; then
@@ -1005,8 +1019,14 @@ check_and_update() {
         return 1
     fi
 
-    if ! validate_deb_metadata "$tmp_deb" "$ARCH" "$PKG_NAME"; then
-        echo -e "${RED}✖ Downloaded Debian package failed metadata validation; installation aborted.${NC}" >&2
+    if ! validate_deb_metadata "$tmp_deb" "$ARCH" "$deb_expected_package"; then
+        if [[ "$DEB_VALIDATION_ERROR_CODE" == "package_identity_mismatch" ]]; then
+            printf "${RED}✖ %s (%s)${NC}\n" "$DEB_VALIDATION_ERROR" "package_identity_mismatch" >&2
+            printf "${YELLOW}ℹ %s${NC}\n" \
+                "$(printf "${MSG_IDENTITY_MAPPING_HINT:-Update the catalog mapping: %s|github|%s|%s}" "${CATALOG_PACKAGE:-${CATALOG_IDENTITY_PACKAGE:-$deb_expected_package}}" "$repo_path" "$DEB_IDENTITY_OBSERVED")" >&2
+        else
+            echo -e "${RED}✖ Downloaded Debian package failed metadata validation; installation aborted.${NC}" >&2
+        fi
         rm -f -- "$tmp_deb"
         debup_history_log "install" "${PKG_NAME:-$chosen_deb}" "$repo_path" "github" "" "" "false" "validation_failed"
         return 1
@@ -1193,6 +1213,7 @@ debup_search() {
     local -a global_release_ids=()
     local -a global_assets=()
     local -a global_expected_packages=()
+    local -a global_catalog_packages=()
     local display_idx=1
     local apt_results=""
     local apt_search_failed=false
@@ -1223,6 +1244,7 @@ debup_search() {
             global_release_ids[display_idx]=""
             global_assets[display_idx]=""
             global_expected_packages[display_idx]=""
+            global_catalog_packages[display_idx]=""
 
             printf "${YELLOW}[%d]${NC} ${BOLD}%-35s${NC} ${GRAY}(APT)${NC}\n     ${GRAY}%s${NC}\n" \
                 "$display_idx" "$apt_pkg" "$(truncate_for_display "$apt_desc" 70)"
@@ -1241,12 +1263,25 @@ debup_search() {
     local -a candidate_stars=()
     local -a candidate_descs=()
     local -a candidate_expected_packages=()
+    local -a candidate_catalog_packages=()
     local -A seen_repos=()
     local catalog_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
     local catalog_entries=""
+    local catalog_error_file="${TEMP_DIR}/catalog-search.err"
+    local catalog_status=0
 
+    : > "$catalog_error_file"
     if declare -F catalog_search_repositories >/dev/null 2>&1; then
-        catalog_entries=$(catalog_search_repositories "$catalog_file" "$query") || catalog_entries=""
+        catalog_entries=$(catalog_search_repositories "$catalog_file" "$query" 2>"$catalog_error_file") || catalog_status=$?
+        if [[ -s "$catalog_error_file" ]]; then
+            local catalog_error_line=""
+            while IFS= read -r catalog_error_line; do
+                printf "${YELLOW}⚠ %s${NC}\n" "$catalog_error_line" >&2
+            done < "$catalog_error_file"
+        fi
+        if [[ "$catalog_status" -eq 2 ]]; then
+            catalog_entries=""
+        fi
     fi
 
     local catalog_repo catalog_package catalog_expected_package repo_key
@@ -1259,6 +1294,7 @@ debup_search() {
         candidate_stars+=("-")
         candidate_descs+=("Curated package: $catalog_package")
         candidate_expected_packages+=("$catalog_expected_package")
+        candidate_catalog_packages+=("$catalog_package")
     done <<< "$catalog_entries"
 
     local raw_results=""
@@ -1294,6 +1330,7 @@ debup_search() {
                 candidate_stars+=("$stars")
                 candidate_descs+=("$description")
                 candidate_expected_packages+=("")
+                candidate_catalog_packages+=("")
             done
         else
             github_search_failed=true
@@ -1318,12 +1355,13 @@ debup_search() {
         local release_check_failed=0
         local first_release_error=""
         local candidate_index=0
-        local candidate_repo candidate_stars_value candidate_desc candidate_expected_package check_release deb_assets compatible_debs chosen_asset release_id release_tag
+        local candidate_repo candidate_stars_value candidate_desc candidate_expected_package candidate_catalog_package check_release deb_assets compatible_debs chosen_asset release_id release_tag
 
         for candidate_repo in "${candidate_repos[@]}"; do
             candidate_stars_value="${candidate_stars[$candidate_index]}"
             candidate_desc="${candidate_descs[$candidate_index]}"
             candidate_expected_package="${candidate_expected_packages[$candidate_index]}"
+            candidate_catalog_package="${candidate_catalog_packages[$candidate_index]:-}"
             candidate_index=$((candidate_index + 1))
 
             local candidate_fetch_status=0
@@ -1371,6 +1409,7 @@ debup_search() {
                 global_release_ids[display_idx]="$release_id"
                 global_assets[display_idx]="$chosen_asset"
                 global_expected_packages[display_idx]="$candidate_expected_package"
+                global_catalog_packages[display_idx]="$candidate_catalog_package"
 
                 if [ "$candidate_stars_value" = "-" ]; then
                     printf " ${YELLOW}[%d]${NC} ${BOLD}%-35s${NC} ${CYAN}(curated)${NC}\n     ${GRAY}%s${NC}\n" \
@@ -1450,10 +1489,11 @@ debup_search() {
             local selected_release_id="${global_release_ids[choice]}"
             local selected_asset="${global_assets[choice]}"
             local selected_expected_package="${global_expected_packages[choice]}"
+            local selected_catalog_package="${global_catalog_packages[choice]:-}"
             printf "${CYAN}%b${NC} ${GREEN}%s${NC}...\n" "$(printf "$MSG_INSPECTING_ASSETS" "")" "$selected_repo"
             printf "${CYAN}Selected release ID: %s; asset: %s${NC}\n" "$selected_release_id" "$selected_asset"
 
-            check_and_update "$selected_repo" "$selected_expected_package" false "$selected_release_id" "$selected_asset"
+            check_and_update "$selected_repo" "$selected_expected_package" false "$selected_release_id" "$selected_asset" "$selected_catalog_package"
             local selected_install_status=$?
             if [ "$selected_install_status" -eq 1 ]; then
                 install_failed=1
@@ -1984,8 +2024,19 @@ debup_search_json() {
         local -a cand_repos=() cand_kinds=() cand_expected=() cand_names=() cand_descs=()
         local catalog_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
         local catalog_entries=""
+        local catalog_err_file="${TEMP_DIR}/catalog-json.err"
+        local catalog_status=0
+        : > "$catalog_err_file"
         if declare -F catalog_search_repositories >/dev/null 2>&1; then
-            catalog_entries="$(catalog_search_repositories "$catalog_file" "$query")"
+            catalog_entries="$(catalog_search_repositories "$catalog_file" "$query" 2>"$catalog_err_file")" || catalog_status=$?
+            if [[ -s "$catalog_err_file" ]]; then
+                local catalog_err_line=""
+                while IFS= read -r catalog_err_line; do
+                    debup_json_error "catalog" "$catalog_err_line"
+                done < "$catalog_err_file"
+                complete=false
+            fi
+            [[ "$catalog_status" -eq 2 ]] && catalog_entries=""
         fi
         local cat_repo cat_pkg cat_expected cat_key
         while IFS='|' read -r cat_repo cat_pkg cat_expected; do
@@ -2839,7 +2890,7 @@ debup_tx_plan_envelope() {
 }
 
 debup_tx_build_github_install_plan() {
-    local repo_target="$1" expected_pkg="${2:-}" allow_downgrade="${3:-false}"
+    local repo_target="$1" expected_pkg="${2:-}" allow_downgrade="${3:-false}" catalog_package="${4:-}"
     TXN_ID="$(debup_tx_new_id)"
     debup_tx_event "resolving"
     local tag="" repo_path=""
@@ -2852,6 +2903,22 @@ debup_tx_build_github_install_plan() {
         TXN_ERROR="invalid GitHub repository identifier"
         TXN_ERROR_CODE="invalid_target"
         return 1
+    fi
+    local catalog_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
+    if [[ -n "$catalog_package" ]]; then
+        if ! catalog_resolve_identity "$catalog_file" "$repo_path" "$catalog_package"; then
+            TXN_ERROR="$CATALOG_IDENTITY_ERROR"
+            TXN_ERROR_CODE="$CATALOG_IDENTITY_ERROR_CODE"
+            return 1
+        fi
+        [[ -n "$CATALOG_IDENTITY_EXPECTED" ]] && expected_pkg="$CATALOG_IDENTITY_EXPECTED"
+    elif [[ -z "$expected_pkg" ]]; then
+        if ! catalog_resolve_identity "$catalog_file" "$repo_path" ""; then
+            TXN_ERROR="$CATALOG_IDENTITY_ERROR"
+            TXN_ERROR_CODE="$CATALOG_IDENTITY_ERROR_CODE"
+            return 1
+        fi
+        [[ -n "$CATALOG_IDENTITY_EXPECTED" ]] && expected_pkg="$CATALOG_IDENTITY_EXPECTED"
     fi
     local api_url="repos/${repo_path}/releases/latest"
     if [[ -n "$tag" ]]; then
@@ -2914,8 +2981,13 @@ debup_tx_build_github_install_plan() {
         return 1
     fi
     if ! validate_deb_metadata "$staged_tmp" "$ARCH" "$expected_pkg"; then
-        TXN_ERROR="downloaded package failed metadata validation"
-        TXN_ERROR_CODE="validation_failed"
+        if [[ "$DEB_VALIDATION_ERROR_CODE" == "package_identity_mismatch" ]]; then
+            TXN_ERROR="$DEB_VALIDATION_ERROR $(printf "${MSG_IDENTITY_MAPPING_HINT:-Update the catalog mapping: %s|github|%s|%s}" "${catalog_package:-${CATALOG_IDENTITY_PACKAGE:-$expected_pkg}}" "$repo_path" "$DEB_IDENTITY_OBSERVED")"
+            TXN_ERROR_CODE="package_identity_mismatch"
+        else
+            TXN_ERROR="downloaded package failed metadata validation"
+            TXN_ERROR_CODE="validation_failed"
+        fi
         rm -f -- "$staged_tmp"
         return 1
     fi
@@ -3117,8 +3189,13 @@ debup_tx_apply_install_plan() {
             return 1
         fi
         if ! validate_deb_metadata "$staged" "$ARCH" "$expected_pkg"; then
-            TXN_ERROR="staged package failed metadata validation"
-            TXN_ERROR_CODE="validation_failed"
+            if [[ "$DEB_VALIDATION_ERROR_CODE" == "package_identity_mismatch" ]]; then
+                TXN_ERROR="$DEB_VALIDATION_ERROR $(printf "${MSG_IDENTITY_MAPPING_HINT:-Update the catalog mapping: %s|github|%s|%s}" "$expected_pkg" "$repo" "$DEB_IDENTITY_OBSERVED")"
+                TXN_ERROR_CODE="package_identity_mismatch"
+            else
+                TXN_ERROR="staged package failed metadata validation"
+                TXN_ERROR_CODE="validation_failed"
+            fi
             return 1
         fi
         if ! apt_plan="$(env LC_ALL=C apt-get --simulate install "$staged" 2>&1)"; then
@@ -3632,7 +3709,7 @@ debup_tx_build_upgrade_plan() {
             if dpkg --compare-versions "$latest_version" le "$inst_version" 2>/dev/null; then
                 continue
             fi
-            if debup_tx_build_github_install_plan "$repo" "$pkg"; then
+            if debup_tx_build_github_install_plan "$repo" "$pkg" "" "$pkg"; then
                 subplan_ids+=("$TXN_ID")
             else
                 sub_errors="${sub_errors}${pkg}: ${TXN_ERROR:-build failed}; "
@@ -3898,7 +3975,7 @@ debup_tx_update_single_json() {
     fi
     DEBUP_JSON_ERRORS_FILE="$(mktemp "${TEMP_DIR}/debup-tx-errors.XXXXXX")" || return 1
     : > "$DEBUP_JSON_ERRORS_FILE"
-    debup_tx_build_github_install_plan "$repo" "$pkg"
+    debup_tx_build_github_install_plan "$repo" "$pkg" "" "$pkg"
     local build_rc=$?
     if [[ "$build_rc" -ne 0 ]]; then
         rm -f -- "$DEBUP_JSON_ERRORS_FILE"
@@ -4218,8 +4295,9 @@ debup_catalog_entries_json() {
     local limit="${1:-0}"
     local catalog_file="${SCRIPT_DIR}/../share/debup/curated_db.txt"
     if [[ ! -r "$catalog_file" ]]; then
+        printf 'catalog_unreadable: cannot read %s\n' "$catalog_file" >&2
         printf '[]'
-        return 0
+        return 2
     fi
     local arch_file="${SCRIPT_DIR}/../share/debup/curated_arch.txt"
     local desc_file="${SCRIPT_DIR}/../share/debup/curated_desc.txt"
@@ -4236,17 +4314,16 @@ debup_catalog_entries_json() {
             [[ -n "$arch_name" ]] && arch_map["$arch_name"]="$arch_list"
         done < "$arch_file"
     fi
+    local scan_file=""
+    scan_file="$(mktemp "${TEMP_DIR}/debup-catalog-scan.XXXXXX")" || { printf '[]'; return 1; }
+    local scan_status=0
+    catalog_scan "$catalog_file" "" > "$scan_file" || scan_status=$?
     local tsv_file=""
-    tsv_file="$(mktemp "${TEMP_DIR}/debup-catalog.XXXXXX")" || { printf '[]'; return 0; }
+    tsv_file="$(mktemp "${TEMP_DIR}/debup-catalog.XXXXXX")" || { rm -f -- "$scan_file"; printf '[]'; return 1; }
     local count=0
-    local name="" provider="" repo="" expected=""
-    while IFS='|' read -r name provider repo expected || [[ -n "$name" ]]; do
-        [[ "$provider" == "github" ]] || continue
-        [[ "$name" =~ ^[a-z0-9][a-z0-9+.-]*$ ]] || continue
-        [[ "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
-        if [[ -n "$expected" && ! "$expected" =~ ^[a-z0-9][a-z0-9+.-]*$ ]]; then
-            expected=""
-        fi
+    local name="" repo="" expected=""
+    while IFS='|' read -r repo name expected || [[ -n "$name" ]]; do
+        [[ -n "$name" ]] || continue
         count=$((count + 1))
         if [[ "$limit" -gt 0 && "$count" -gt "$limit" ]]; then
             break
@@ -4255,9 +4332,11 @@ debup_catalog_entries_json() {
         archs_csv="${archs_csv// /,}"
         local desc_text="${desc_map[$name]:-}"
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$repo" "$expected" "$archs_csv" "$(debup_catalog_category "$name" "$desc_text")" "$desc_text" >> "$tsv_file"
-    done < "$catalog_file"
+    done < "$scan_file"
+    rm -f -- "$scan_file"
     jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], repo: .[1], source: "catalog", expected_package: (if .[2] == "" then null else .[2] end), architectures: (.[3] | split(",") | map(select(length > 0)) | unique), category: .[4], description: .[5]})' "$tsv_file"
     rm -f -- "$tsv_file"
+    return "$scan_status"
 }
 
 
@@ -4283,8 +4362,19 @@ debup_catalog_text() {
         return 2
     fi
     local entries_json=""
-    entries_json="$(debup_catalog_entries_json "$limit")"
+    local err_file=""
+    err_file="$(mktemp "${TEMP_DIR}/debup-catalog-err.XXXXXX")" || return 1
+    local entries_status=0
+    entries_json="$(debup_catalog_entries_json "$limit" 2>"$err_file")" || entries_status=$?
+    if [[ -s "$err_file" ]]; then
+        local err_line=""
+        while IFS= read -r err_line; do
+            printf "${YELLOW}⚠ %s${NC}\n" "$err_line" >&2
+        done < "$err_file"
+    fi
+    rm -f -- "$err_file"
     printf '%s\n' "$entries_json" | jq -r '.[] | "\(.name)\t\(.repo)"' 2>/dev/null || echo "Catalog unavailable."
+    return "$entries_status"
 }
 
 debup_catalog_json_cmd() {
@@ -4311,13 +4401,24 @@ debup_catalog_json_cmd() {
         return 2
     fi
     local entries_json=""
-    entries_json="$(debup_catalog_entries_json "$limit")"
+    local err_file=""
+    err_file="$(mktemp "${TEMP_DIR}/debup-catalog-err.XXXXXX")" || return 1
+    local entries_status=0
+    entries_json="$(debup_catalog_entries_json "$limit" 2>"$err_file")" || entries_status=$?
+    local errors_json="[]"
+    errors_json="$(jq -R -s -c 'split("\n") | map(select(length > 0))' "$err_file")"
+    rm -f -- "$err_file"
     local entries_file=""
     entries_file="$(mktemp "${TEMP_DIR}/debup-catalog-entries.XXXXXX")"
     printf '%s' "$entries_json" > "$entries_file"
+    local complete_json=true
+    [[ "$entries_status" -eq 0 ]] || complete_json=false
     jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --slurpfile entries "$entries_file" \
-        '{schema: $schema, command: "catalog", entries: $entries[0], errors: [], complete: true}'
+        --argjson errors "$errors_json" --argjson complete "$complete_json" \
+        '{schema: $schema, command: "catalog", entries: $entries[0], errors: $errors, complete: $complete}'
     rm -f -- "$entries_file"
+    [[ "$entries_status" -eq 0 ]] || return 1
+    return 0
 }
 
 debup_clean() {
@@ -4724,7 +4825,7 @@ case "$1" in
             fi
             total_count=$((total_count + 1))
 
-            check_and_update "$repo" "$pkg" "$ASSUME_YES"
+            check_and_update "$repo" "$pkg" "$ASSUME_YES" "" "" "$pkg"
             status=$?
 
             if [ "$status" -eq 0 ]; then

@@ -314,6 +314,13 @@ case "$url" in
     *api.github.com/repos/Ruraam/debup/releases/latest*)
         emit '{"id":333,"tag_name":"v4.2.3","assets":[{"name":"debup_4.2.3_all.deb","size":39820,"browser_download_url":"https://github.com/Ruraam/debup/releases/download/v4.2.3/debup_4.2.3_all.deb"}]}' 200
         ;;
+    *api.github.com/repos/acme/identity-fixture/releases/latest*)
+        emit '{"id":555,"tag_name":"v2.72.0","assets":[{"name":"identity-fixture_2.72.0_all.deb","size":123,"browser_download_url":"https://github.com/acme/identity-fixture/releases/download/v2.72.0/identity-fixture_2.72.0_all.deb"}]}' 200
+        ;;
+    *github.com/acme/identity-fixture/releases/download/*.deb)
+        [[ -z "$output" || "$output" == "/dev/null" ]] || cp "$FIXTURE_FASTFETCH" "$output"
+        [[ -z "$write_format" ]] || printf '200'
+        ;;
     *api.github.com/repos/fastfetch-cli/fastfetch)
         emit '{"full_name":"fastfetch-cli/fastfetch","description":"A maintained tool","stargazers_count":25650,"license":{"spdx_id":"MIT"}}' 200
         ;;
@@ -633,6 +640,49 @@ jq_assert '.applied == true and .package == "fastfetch" and .transaction_id == "
 grep -q -- '--no-remove install' "$TEST_DIR/apt.log" || fail "apply did not run the install"
 [[ ! -e "$TEST_DIR/plans/$plan_id.json" && ! -e "$TEST_DIR/plans/$plan_id.deb" ]] || fail "applied plan files were not cleaned up"
 jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.package == "fastfetch" and .success == true and .action == "update"' >/dev/null || fail "history entry for applied install missing"
+
+# --- catalog identity is the installed identity ------------------------------
+# An entry without an explicit identity installs as its catalog name.
+reset_dpkg_state
+run_json --json install fastfetch-cli/fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "catalog default identity plan exit code $JSON_RC"
+jq_assert '.plan.expected_package == "fastfetch"' "catalog default identity was not resolved"
+default_plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json plan --cancel "$default_plan_id"
+
+# The .deb declares another Package: than the catalog entry: both interfaces
+# refuse before any APT simulation and no plan is created.
+printf 'identity-catalog|github|acme/identity-fixture|expected-identity\n' >> "$TEST_DIR/tree/usr/local/share/debup/curated_db.txt"
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_json --json install acme/identity-fixture
+[[ "$JSON_RC" -eq 1 ]] || fail "identity mismatch JSON exit code $JSON_RC"
+jq_assert '(.plan == null) and (.errors[0].code == "package_identity_mismatch") and (.errors[0].message | contains("expected-identity") and contains("fastfetch") and contains("identity-catalog|github|acme/identity-fixture|fastfetch"))' "identity mismatch JSON envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "identity mismatch reached APT"
+run_text /dev/null install acme/identity-fixture -y
+[[ "$TEXT_RC" -eq 1 ]] || fail "identity mismatch text exit code $TEXT_RC"
+grep -q 'package_identity_mismatch' "$ERR_FILE" || fail "identity mismatch text refusal was not named"
+grep -q 'expected-identity' "$ERR_FILE" || fail "identity mismatch text refusal did not name the expected identity"
+grep -q 'identity-catalog|github|acme/identity-fixture|fastfetch' "$ERR_FILE" || fail "identity mismatch text refusal did not indicate the mapping to add"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "identity mismatch text reached APT"
+
+# A staged plan whose expected identity no longer matches its .deb is refused
+# at apply time, before APT, and the plan is kept for inspection.
+sed -i 's#^identity-catalog|github|acme/identity-fixture|expected-identity$#identity-catalog|github|acme/identity-fixture|fastfetch#' "$TEST_DIR/tree/usr/local/share/debup/curated_db.txt"
+run_json --json install acme/identity-fixture
+[[ "$JSON_RC" -eq 0 ]] || fail "identity apply plan exit code $JSON_RC"
+identity_plan_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+jq '.transaction_id = $id | .expected_package = "other-identity"' --arg id "$identity_plan_id" \
+    "$TEST_DIR/plans/$identity_plan_id.json" > "$TEST_DIR/plans/$identity_plan_id.tmp" || fail "could not forge identity plan"
+chmod 600 "$TEST_DIR/plans/$identity_plan_id.tmp"
+mv -f -- "$TEST_DIR/plans/$identity_plan_id.tmp" "$TEST_DIR/plans/$identity_plan_id.json"
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_json --json install --apply "$identity_plan_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "identity mismatch apply exit code $JSON_RC"
+jq_assert '.errors[0].code == "package_identity_mismatch"' "identity mismatch apply envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "identity mismatch apply reached APT"
+[[ -f "$TEST_DIR/plans/$identity_plan_id.json" ]] || fail "identity mismatch apply deleted the plan"
+run_json --json plan --cancel "$identity_plan_id"
+sed -i 's#^identity-catalog|github|acme/identity-fixture|fastfetch$#identity-catalog|github|acme/identity-fixture|expected-identity#' "$TEST_DIR/tree/usr/local/share/debup/curated_db.txt"
 
 # --- dry-run apply validates the plan id without applying ------------------------------
 run_json --json --dry-run install --apply deadbeef-0000

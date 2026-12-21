@@ -188,3 +188,4 @@ MSG_RETRY_WITH_DEPS="Nouvelle tentative d'installation avec les dépendances ré
 MSG_PIN_FAIL="Échec de l’épinglage de %s."
 MSG_UNPIN_FAIL="Échec du déblocage de %s."
 MSG_UPGRADE_COUNTS="Résumé : %s mis à jour, %s à jour, %s annulé(s), %s épinglé(s), %s en échec."
+MSG_IDENTITY_MAPPING_HINT="Mettez à jour le mapping du catalogue : %s|github|%s|%s"

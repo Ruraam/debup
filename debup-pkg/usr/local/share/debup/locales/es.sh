@@ -188,3 +188,4 @@ MSG_RETRY_WITH_DEPS="Reintentando la instalación con las dependencias resueltas
 MSG_PIN_FAIL="No se pudo fijar %s."
 MSG_UNPIN_FAIL="No se pudo liberar %s."
 MSG_UPGRADE_COUNTS="Resumen: %s actualizados, %s al día, %s cancelados, %s fijados, %s fallidos."
+MSG_IDENTITY_MAPPING_HINT="Actualice la asignación del catálogo: %s|github|%s|%s"
