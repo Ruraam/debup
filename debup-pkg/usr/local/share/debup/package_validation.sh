@@ -6,6 +6,16 @@
 DEB_VALIDATED_PACKAGE=""
 DEB_VALIDATED_VERSION=""
 DEB_VALIDATED_ARCHITECTURE=""
+DEB_VALIDATION_ERROR=""
+DEB_VALIDATION_ERROR_CODE=""
+DEB_IDENTITY_OBSERVED=""
+
+deb_validation_fail() {
+    DEB_VALIDATION_ERROR_CODE="$1"
+    DEB_VALIDATION_ERROR="$2"
+    printf '%s\n' "$2" >&2
+    return 1
+}
 
 validate_release_asset_selection() {
     local release_json="$1"
@@ -131,42 +141,51 @@ validate_deb_metadata() {
     local expected_package="${3:-}"
     local package version architecture
 
+    DEB_VALIDATED_PACKAGE=""
+    DEB_VALIDATED_VERSION=""
+    DEB_VALIDATED_ARCHITECTURE=""
+    DEB_VALIDATION_ERROR=""
+    DEB_VALIDATION_ERROR_CODE=""
+    DEB_IDENTITY_OBSERVED=""
+
     [[ -f "$deb_file" && -s "$deb_file" ]] || {
-        printf 'Downloaded Debian package is missing or empty.\n' >&2
+        deb_validation_fail "deb_missing" "Downloaded Debian package is missing or empty."
         return 1
     }
 
     package=$(dpkg-deb -f "$deb_file" Package) || {
-        printf 'Unable to read the Debian Package field.\n' >&2
+        deb_validation_fail "package_field_unreadable" "Unable to read the Debian Package field."
         return 1
     }
     version=$(dpkg-deb -f "$deb_file" Version) || {
-        printf 'Unable to read the Debian Version field.\n' >&2
+        deb_validation_fail "version_field_unreadable" "Unable to read the Debian Version field."
         return 1
     }
     architecture=$(dpkg-deb -f "$deb_file" Architecture) || {
-        printf 'Unable to read the Debian Architecture field.\n' >&2
+        deb_validation_fail "architecture_field_unreadable" "Unable to read the Debian Architecture field."
         return 1
     }
 
     [[ "$package" =~ ^[a-z0-9][a-z0-9+.-]*$ ]] || {
-        printf 'Invalid Debian package name in downloaded archive.\n' >&2
+        deb_validation_fail "invalid_package_name" "Invalid Debian package name in downloaded archive: $package"
         return 1
     }
-    [[ -n "$version" && "$version" != *[$'\n\\r']* ]] && dpkg --validate-version "$version" >/dev/null 2>&1 || {
-        printf 'Invalid or missing Debian package version.\n' >&2
+
+    if ! [[ -n "$version" && "$version" != *[$'\n\r']* ]] && dpkg --validate-version "$version" >/dev/null 2>&1; then
+        deb_validation_fail "invalid_version" "Invalid or missing Debian package version."
         return 1
-    }
+    fi
     [[ "$architecture" == "all" || "$architecture" =~ ^[a-z0-9][a-z0-9-]*$ ]] || {
-        printf 'Invalid Debian architecture in downloaded archive.\n' >&2
+        deb_validation_fail "invalid_architecture" "Invalid Debian architecture in downloaded archive."
         return 1
     }
     [[ "$architecture" == "$expected_arch" || "$architecture" == "all" ]] || {
-        printf 'Package architecture (%s) does not match system architecture (%s).\n' "$architecture" "$expected_arch" >&2
+        deb_validation_fail "architecture_mismatch" "Package architecture ($architecture) does not match system architecture ($expected_arch)."
         return 1
     }
     if [[ -n "$expected_package" && "$package" != "$expected_package" ]]; then
-        printf 'Package name mismatch: expected %s, received %s.\n' "$expected_package" "$package" >&2
+        DEB_IDENTITY_OBSERVED="$package"
+        deb_validation_fail "package_identity_mismatch" "Package identity mismatch: expected $expected_package, received $package."
         return 1
     fi
 

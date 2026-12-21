@@ -188,3 +188,4 @@ MSG_RETRY_WITH_DEPS="Tentando instalar novamente com as dependências resolvidas
 MSG_PIN_FAIL="Falha ao fixar %s."
 MSG_UNPIN_FAIL="Falha ao libertar %s."
 MSG_UPGRADE_COUNTS="Resumo: %s atualizados, %s em dia, %s cancelados, %s fixados, %s falhados."
+MSG_IDENTITY_MAPPING_HINT="Atualize o mapeamento do catálogo: %s|github|%s|%s"

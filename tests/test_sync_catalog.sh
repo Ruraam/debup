@@ -57,10 +57,12 @@ expected_preserved=$'preserve|github|owner/repository\ngithub-app|github|vendor/
 }
 
 # Successful synchronization must include literal supported entries (both
-# quote styles), maintainer extras, and preserve explicit mappings.
-printf '# maintainer extras\n\nextra-app|github|vendor/extra-app||all\n' > "${REPO_DIR}/curated_extras.txt"
+# quote styles), maintainer extras, and preserve explicit mappings. Every
+# generated record carries an explicit Debian identity: the mapping when one
+# exists, the catalog name otherwise.
+printf '# maintainer extras\n\nextra-app|github|vendor/extra-app|extra-real|all\n' > "${REPO_DIR}/curated_extras.txt"
 MOCK_GIT_FAIL=0 "${REPO_DIR}/scripts/sync_catalog.sh" >/dev/null
-expected=$'extra-app|github|vendor/extra-app\ngithub-app|github|vendor/github-app|github-app-deb\nsingle-quoted-app|github|vendor/single-app'
+expected=$'extra-app|github|vendor/extra-app|extra-real\ngithub-app|github|vendor/github-app|github-app-deb\nsingle-quoted-app|github|vendor/single-app|single-quoted-app'
 actual="$(cat "$CATALOG")"
 [[ "$actual" == "$expected" ]] || {
     printf 'FAIL: unexpected generated catalog\nExpected:\n%s\nActual:\n%s\n' "$expected" "$actual" >&2
@@ -74,6 +76,14 @@ actual_arch="$(cat "${REPO_DIR}/curated_arch.txt")"
 }
 [[ "$(cat "${REPO_DIR}/curated_desc.txt")" == $'github-app\tA fixture GitHub application' ]] || {
     printf 'FAIL: unexpected generated description list\nActual:\n%s\n' "$(cat "${REPO_DIR}/curated_desc.txt")" >&2
+    exit 1
+}
+
+# A second regeneration reads the first one's output: explicit identities
+# from both deb-get recipes and maintainer extras must survive unchanged.
+MOCK_GIT_FAIL=0 "${REPO_DIR}/scripts/sync_catalog.sh" >/dev/null
+[[ "$(cat "$CATALOG")" == "$expected" ]] || {
+    printf 'FAIL: explicit identities were not preserved across a second sync\nActual:\n%s\n' "$(cat "$CATALOG")" >&2
     exit 1
 }
 
