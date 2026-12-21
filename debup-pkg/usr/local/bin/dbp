@@ -586,7 +586,9 @@ if [ ! -r "$AUTH_HELPER" ]; then
     exit 1
 fi
 # shellcheck source=/dev/null
-source "$AUTH_HELPER"
+if ! source "$AUTH_HELPER"; then
+    exit 1
+fi
 
 debup_inspect() {
     local target="$1"
@@ -880,6 +882,12 @@ check_and_update() {
 
     local remote_ver
     remote_ver=$(normalize_gh_tag "$latest_tag")
+    if ! deb_version_is_valid "$remote_ver"; then
+        printf "${RED}✖ %s (%s)${NC}\n" \
+            "$(printf "${MSG_INVALID_RELEASE_VERSION:-Release tag %s is not a valid Debian version; refusing.}" "$latest_tag")" \
+            "invalid_release_version" >&2
+        return 1
+    fi
 
     local local_ver=""
     if [ -n "$PKG_NAME" ]; then
@@ -1039,8 +1047,12 @@ check_and_update() {
     history_old_version="$(debup_json_installed_version "$deb_pkg")"
 
     if ! deb_version_matches_release_floor "$DEB_VALIDATED_VERSION" "$remote_ver"; then
-        printf "${RED}Downloaded package version %s is older than the GitHub release tag %s; refusing installation.\n${NC}" \
-            "$DEB_VALIDATED_VERSION" "$latest_tag" >&2
+        if [[ -n "$DEB_VERSION_FLOOR_ERROR" ]]; then
+            printf "${RED}✖ %s (%s)${NC}\n" "$DEB_VERSION_FLOOR_ERROR" "invalid_release_version" >&2
+        else
+            printf "${RED}Downloaded package version %s is older than the GitHub release tag %s; refusing installation.\n${NC}" \
+                "$DEB_VALIDATED_VERSION" "$latest_tag" >&2
+        fi
         rm -f -- "$tmp_deb"
         return 1
     fi
@@ -1739,8 +1751,8 @@ debup_stats() {
     printf " ${BOLD}%-30s${NC} : %s\n" "${MSG_STATS_CACHE_SIZE:-API cache size}" "${CYAN}${cache_size:-0B}${NC}"
 
     local rate_headers
-    rate_headers=$(curl -s -D - -o /dev/null --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 \
-        "${AUTH_HEADER[@]}" "https://api.github.com/rate_limit" 2>/dev/null)
+    rate_headers=$(debup_curl -s -D - -o /dev/null --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 \
+        "https://api.github.com/rate_limit" 2>/dev/null)
     local gh_rem gh_limit gh_reset now diff_min
     gh_rem=$(echo "$rate_headers" | grep -i '^x-ratelimit-remaining:' | tr -d '\r' | awk '{print $2}')
     gh_limit=$(echo "$rate_headers" | grep -i '^x-ratelimit-limit:' | tr -d '\r' | awk '{print $2}')
@@ -2525,7 +2537,7 @@ debup_quota_fetch() {
     GH_LIMIT=""
     GH_RESET=""
     local rate_headers="" rate_status=0
-    rate_headers="$(curl -s -D - -o /dev/null --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 "${AUTH_HEADER[@]}" "https://api.github.com/rate_limit" 2>/dev/null)" || rate_status=$?
+    rate_headers="$(debup_curl -s -D - -o /dev/null --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 "https://api.github.com/rate_limit" 2>/dev/null)" || rate_status=$?
     [[ "$rate_status" -eq 0 ]] || return 1
     GH_REM="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-remaining:' | tr -d '\r' | awk '{print $2}')"
     GH_LIMIT="$(printf '%s\n' "$rate_headers" | grep -i '^x-ratelimit-limit:' | tr -d '\r' | awk '{print $2}')"
@@ -2767,7 +2779,7 @@ debup_tx_validate_plan() {
     fi
     local action="" plan_txn="" package="" repo="" source_from="" source_to=""
     local version_from="" version_to="" simulate_sha="" fingerprint="" deb_sha=""
-    local requested_source=""
+    local requested_source="" tag="" expected_pkg="" allow_downgrade=""
     action="$(jq -r '.action // empty' <<< "$plan")"
     plan_txn="$(jq -r '.transaction_id // empty' <<< "$plan")"
     package="$(jq -r '.package // empty' <<< "$plan")"
@@ -2780,6 +2792,9 @@ debup_tx_validate_plan() {
     simulate_sha="$(jq -r '.simulate_sha256 // empty' <<< "$plan")"
     fingerprint="$(jq -r '.fingerprint // empty' <<< "$plan")"
     deb_sha="$(jq -r '.deb_sha256 // empty' <<< "$plan")"
+    tag="$(jq -r '.tag // empty' <<< "$plan")"
+    expected_pkg="$(jq -r '.expected_package // empty' <<< "$plan")"
+    allow_downgrade="$(jq -r 'if has("allow_downgrade") then (.allow_downgrade | tostring) else "false" end' <<< "$plan")"
 
     if [[ "$plan_txn" != "$txn_id" ]]; then
         debup_tx_invalid_plan "transaction_id does not match the plan file"
@@ -2815,6 +2830,23 @@ debup_tx_validate_plan() {
             debup_tx_valid_version "$version_to" || { debup_tx_invalid_plan "invalid version_to"; return 1; }
             if [[ "$source_to" == "github" ]]; then
                 debup_tx_valid_sha256 "$deb_sha" || { debup_tx_invalid_plan "deb_sha256 is required for a GitHub install"; return 1; }
+                [[ "$allow_downgrade" == "true" || "$allow_downgrade" == "false" ]] ||
+                    { debup_tx_invalid_plan "allow_downgrade must be a boolean"; return 1; }
+                if [[ -n "$expected_pkg" ]] && ! debup_valid_package_name "$expected_pkg"; then
+                    debup_tx_invalid_plan "expected_package is not a Debian package name"
+                    return 1
+                fi
+                [[ -n "$tag" ]] || { debup_tx_invalid_plan "tag is required for a GitHub install"; return 1; }
+                local tag_version=""
+                tag_version="$(normalize_gh_tag "$tag")"
+                if ! deb_version_is_valid "$tag_version"; then
+                    debup_tx_invalid_plan "release tag '$tag' is not a valid dpkg version (invalid_release_version)"
+                    return 1
+                fi
+                if [[ -n "$version_to" ]] && ! deb_version_matches_release_floor "$version_to" "$tag_version"; then
+                    debup_tx_invalid_plan "version_to '$version_to' is below release tag '$tag' (${DEB_VERSION_FLOOR_ERROR:-version floor violation})"
+                    return 1
+                fi
             elif [[ -n "$deb_sha" ]]; then
                 debup_tx_invalid_plan "deb_sha256 must be null for an APT install"
                 return 1
@@ -3013,6 +3045,13 @@ debup_tx_build_github_install_plan() {
     local release_id="" latest_tag=""
     release_id="$(jq -r '.id' <<< "$release_json")"
     latest_tag="$(jq -r '.tag_name' <<< "$release_json")"
+    local remote_ver=""
+    remote_ver="$(normalize_gh_tag "$latest_tag")"
+    if ! deb_version_is_valid "$remote_ver"; then
+        TXN_ERROR="$(printf "${MSG_INVALID_RELEASE_VERSION:-Release tag %s is not a valid Debian version; refusing.}" "$latest_tag")"
+        TXN_ERROR_CODE="invalid_release_version"
+        return 1
+    fi
     local deb_assets="" compat_debs="" chosen=""
     deb_assets="$(jq -r '.assets[]? | select(.name | type == "string") | .name | select(test("\\.deb$"; "i"))' <<< "$release_json")"
     compat_debs="$(filter_compatible_debs "$deb_assets")"
@@ -3075,8 +3114,6 @@ debup_tx_build_github_install_plan() {
         rm -f -- "$staged_tmp"
         return 1
     fi
-    local remote_ver=""
-    remote_ver="$(normalize_gh_tag "$latest_tag")"
     if ! deb_version_matches_release_floor "$deb_version" "$remote_ver"; then
         TXN_ERROR="downloaded package version $deb_version is older than release $latest_tag"
         TXN_ERROR_CODE="validation_failed"
@@ -3143,12 +3180,14 @@ debup_tx_build_github_install_plan() {
         --arg deb_sha256 "$deb_sha" --arg simulate_sha256 "$simulate_sha" --arg fingerprint "$fingerprint" \
         --arg expected_package "$expected_pkg" --argjson size_bytes "$(json_number_or_null "$asset_size")" \
         --arg requested_source "$requested_source" \
+        --argjson allow_downgrade "$(json_bool "$allow_downgrade")" \
         '{transaction_id: $transaction_id, action: "install", package: $package, repo: $repo,
           source_from: $source_from, source_to: $source_to, requested_source: $requested_source,
           version_from: (if $version_from == "" then null else $version_from end),
           version_to: $version_to, tag: $tag, asset: $asset, deb_sha256: $deb_sha256, size_bytes: $size_bytes,
           simulate_sha256: $simulate_sha256, fingerprint: $fingerprint,
-          expected_package: (if $expected_package == "" then null else $expected_package end)}')"
+          expected_package: (if $expected_package == "" then null else $expected_package end),
+          allow_downgrade: $allow_downgrade}')"
     debup_tx_write_plan "$TXN_PLAN_JSON" || { TXN_ERROR="unable to persist the transaction plan"; TXN_ERROR_CODE="internal"; return 1; }
     debup_tx_event "plan_ready"
 }
@@ -3240,11 +3279,19 @@ debup_tx_apply_install_plan() {
     version_to="$(jq -r '.version_to // empty' <<< "$TXN_PLAN_JSON")"
     deb_sha="$(jq -r '.deb_sha256 // empty' <<< "$TXN_PLAN_JSON")"
     expected_pkg="$(jq -r '.expected_package // empty' <<< "$TXN_PLAN_JSON")"
+    local allow_downgrade=""
+    allow_downgrade="$(jq -r 'if has("allow_downgrade") then (.allow_downgrade | tostring) else "false" end' <<< "$TXN_PLAN_JSON")"
     local current_version=""
     current_version="$(debup_json_installed_version "$package_name")"
     if [[ "$current_version" != "$version_from" ]]; then
         TXN_ERROR="system state changed since the plan was made ($package_name is now ${current_version:-not installed}, plan expected ${version_from:-not installed})"
         TXN_ERROR_CODE="plan_stale"
+        return 1
+    fi
+    if [[ "$allow_downgrade" != "true" && -n "$version_to" && -n "$current_version" ]] &&
+       dpkg --compare-versions "$version_to" lt "$current_version" 2>/dev/null; then
+        TXN_ERROR="refusing a downgrade of $package_name from $current_version to $version_to (downgrade_refused)"
+        TXN_ERROR_CODE="downgrade_refused"
         return 1
     fi
     local source_to=""
@@ -3816,7 +3863,7 @@ debup_tx_build_upgrade_plan() {
                 continue
             fi
             if [[ -z "$latest_version" ]] || ! dpkg --validate-version "$latest_version" >/dev/null 2>&1; then
-                sub_errors="${sub_errors}${pkg}: release tag '${latest_tag}' is not a valid version; "
+                sub_errors="${sub_errors}${pkg}: release tag '${latest_tag}' is not a valid version (invalid_release_version); "
                 continue
             fi
             if dpkg --compare-versions "$latest_version" le "$inst_version" 2>/dev/null; then
@@ -4217,7 +4264,9 @@ debup_config_data_json() {
     version="$(dpkg-query -W -f='${Version}' debup 2>/dev/null | tr -d '\r')"
     [[ -n "$version" ]] || version="unknown"
     local authenticated=false
-    [[ "${#AUTH_HEADER[@]}" -gt 0 ]] && authenticated=true
+    if debup_auth_configured; then
+        authenticated=true
+    fi
     local quota_obj="null"
     if debup_quota_fetch; then
         [[ "$GH_RESET" =~ ^[0-9]+$ ]] || GH_RESET=0

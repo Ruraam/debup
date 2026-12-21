@@ -13,12 +13,15 @@ guides for operational detail):
   architecture must match the dpkg architecture or be `all`.
 - **Package validation**: downloaded `.deb` metadata (package,
   version, architecture) is checked against expectations when known;
-  version floors from the release tag are enforced; publisher
-  SHA-256 checksum assets are verified when present, and their
-  absence is reported (`publisher_checksum_unavailable`) rather than
-  hidden. As the guides note, a checksum from the same publisher
-  detects corruption/mismatch, it does not independently authenticate
-  the publisher.
+  version floors from the release tag are fail-closed (an
+  unconvertible tag or target version is refused before download or
+  before apply, never treated as "no floor"); publisher SHA-256
+  checksum assets are verified when present, and their absence is
+  reported (`publisher_checksum_unavailable`) rather than hidden. As
+  the guides note, a checksum from the same publisher detects
+  corruption/mismatch, it does not independently authenticate the
+  publisher. Planned downgrades are refused unless the plan was built
+  explicitly for an undo.
 - **Transactions**: every install/upgrade/remove plan is first
   simulated with APT; install/upgrade plans that would remove or purge
   installed packages are refused, and a remove plan is refused when it
@@ -37,7 +40,16 @@ guides for operational detail):
   lock and cause that bounded `lock_timeout`; this is the accepted
   price of cross-user serialization.
 - **Secrets**: GitHub tokens are stored 0600, never printed, and
-  never appear in JSON output (covered by a dedicated test).
+  never appear in JSON output (covered by a dedicated test). Token
+  files must be non-symlinks owned by the effective user with no
+  group/other bits; an unsafe source is refused with a named cause,
+  and anonymous fallback requires an explicit
+  `DEBUP_ALLOW_ANONYMOUS=1`. The token is passed to curl through a
+  stdin config file, never through a process argument list (nor an
+  xtrace), including the rate-limit and API-cache paths. curl does not
+  forward the Authorization header across a cross-host redirect; this
+  is verified against real curl and a local redirect server in the
+  test suite.
 - **Filesystem**: temp work happens in a private mktemp directory,
   cache writes are atomic (temp file + rename) with 0700/0600
   permissions, configuration writes are atomic, and API failures are

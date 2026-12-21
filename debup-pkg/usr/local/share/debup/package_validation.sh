@@ -9,6 +9,7 @@ DEB_VALIDATED_ARCHITECTURE=""
 DEB_VALIDATION_ERROR=""
 DEB_VALIDATION_ERROR_CODE=""
 DEB_IDENTITY_OBSERVED=""
+DEB_VERSION_FLOOR_ERROR=""
 
 deb_validation_fail() {
     DEB_VALIDATION_ERROR_CODE="$1"
@@ -66,12 +67,22 @@ deb_version_is_not_newer() {
     dpkg --compare-versions "$candidate_version" le "$installed_version"
 }
 
+deb_version_is_valid() {
+    [[ -n "${1:-}" ]] && dpkg --validate-version "$1" >/dev/null 2>&1
+}
+
 deb_version_matches_release_floor() {
     local package_version="$1"
     local release_version="$2"
 
-    if ! dpkg --validate-version "$release_version" >/dev/null 2>&1; then
-        return 0
+    DEB_VERSION_FLOOR_ERROR=""
+    if ! deb_version_is_valid "$release_version"; then
+        DEB_VERSION_FLOOR_ERROR="release version '$release_version' is not a valid dpkg version"
+        return 1
+    fi
+    if ! deb_version_is_valid "$package_version"; then
+        DEB_VERSION_FLOOR_ERROR="package version '$package_version' is not a valid dpkg version"
+        return 1
     fi
     dpkg --compare-versions "$package_version" ge "$release_version"
 }

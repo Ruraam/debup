@@ -197,3 +197,6 @@ MSG_VARIANT_ASSET_MISSING="Aucun fichier .deb ne correspond à la variante deman
 MSG_VARIANT_ASSET_AMBIGUOUS="Plusieurs fichiers .deb correspondent à la variante demandée du catalogue et à l'architecture."
 MSG_CATALOG_TARGET_SELECTED="Utilisation du paquet %s du catalogue depuis %s (identité Debian : %s)."
 MSG_UNKNOWN_SOURCE_PREFIX="Préfixe de source inconnu « %s » ; utilisez catalog:<paquet> ou apt:<paquet>."
+MSG_INVALID_RELEASE_VERSION="L'étiquette de version %s n'est pas une version Debian valide ; refus."
+MSG_TOKEN_REFUSED="Jeton GitHub refusé (%s) : %s"
+MSG_TOKEN_ANONYMOUS="Poursuite anonyme car DEBUP_ALLOW_ANONYMOUS=1 ; le jeton refusé est ignoré."

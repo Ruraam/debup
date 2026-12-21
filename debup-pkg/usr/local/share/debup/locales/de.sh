@@ -197,3 +197,6 @@ MSG_VARIANT_ASSET_MISSING="Kein .deb-Asset passt zur angeforderten Katalogvarian
 MSG_VARIANT_ASSET_AMBIGUOUS="Mehrere .deb-Assets passen zur angeforderten Katalogvariante und Architektur."
 MSG_CATALOG_TARGET_SELECTED="Verwende Katalogpaket %s aus %s (Debian-Identität: %s)."
 MSG_UNKNOWN_SOURCE_PREFIX="Unbekanntes Quellenpräfix '%s'; verwenden Sie catalog:<Paket> oder apt:<Paket>."
+MSG_INVALID_RELEASE_VERSION="Release-Tag %s ist keine gültige Debian-Version; Ablehnung."
+MSG_TOKEN_REFUSED="GitHub-Token abgelehnt (%s): %s"
+MSG_TOKEN_ANONYMOUS="Fortsetzung anonym, weil DEBUP_ALLOW_ANONYMOUS=1; das abgelehnte Token wird ignoriert."
