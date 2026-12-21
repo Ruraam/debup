@@ -82,9 +82,17 @@ CONF_DIR="/etc/debup"
 SOURCES_FILE="${CONF_DIR}/sources.list"
 HISTORY_FILE="${DEBUP_HISTORY_FILE:-/var/lib/debup/history.jsonl}"
 PLAN_DIR="/var/lib/debup/plans"
-if [[ -n "${DEBUP_PLAN_DIR:-}" && "${DEBUP_TEST_MODE:-}" == "1" ]]; then
-    PLAN_DIR="$DEBUP_PLAN_DIR"
+LOCK_FILE="/run/lock/debup.lock"
+LOCK_FILE_DEFAULT=true
+if [[ "${DEBUP_TEST_MODE:-}" == "1" ]]; then
+    [[ -n "${DEBUP_PLAN_DIR:-}" ]] && PLAN_DIR="$DEBUP_PLAN_DIR"
+    if [[ -n "${DEBUP_LOCK_FILE:-}" ]]; then
+        LOCK_FILE="$DEBUP_LOCK_FILE"
+        LOCK_FILE_DEFAULT=false
+    fi
 fi
+DEBUP_LOCK_HELD=0
+DEBUP_LOCK_FD=""
 DEBUP_PROBE_CONCURRENCY=4
 if [[ -r "${CONF_DIR}/config.sh" ]]; then
     # shellcheck source=/dev/null
@@ -99,6 +107,9 @@ TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/debup.XXXXXX") || {
     exit 1
 }
 cleanup() {
+    if declare -F debup_lock_release >/dev/null 2>&1; then
+        debup_lock_release 2>/dev/null || true
+    fi
     rm -rf -- "$TEMP_DIR"
 }
 trap cleanup EXIT
@@ -235,7 +246,7 @@ else
     DISTRO_PREF="debian"
 fi
 
-if [ "$(id -ru)" -eq 0 ]; then
+if [ "$EUID" -eq 0 ]; then
     ELEVATE=""
 elif command -v sudo >/dev/null 2>&1; then
     ELEVATE="sudo"
@@ -247,7 +258,7 @@ else
 fi
 
 missing=0
-for cmd in curl jq dpkg dpkg-deb apt apt-get apt-cache apt-mark sha256sum awk; do
+for cmd in curl jq dpkg dpkg-deb apt apt-get apt-cache apt-mark sha256sum awk flock; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         printf "${RED}%s : '%s' %s${NC}\n" "${MSG_ERR_PREFIX:-Error}" "$cmd" "${MSG_CMD_REQUIRED_SUFFIX:-is required.}" >&2
         missing=1
@@ -495,7 +506,7 @@ set_github_token() {
         return 1
     fi
 
-    if [ "$(id -ru)" -eq 0 ]; then
+    if [ "$EUID" -eq 0 ]; then
         if ! $ELEVATE mkdir -p "$CONF_DIR"; then
             umask "$old_umask"
             echo -e "${RED}✖ Unable to create the system configuration directory.${NC}" >&2
@@ -2449,6 +2460,73 @@ debup_tx_new_id() {
     printf '%s-%s' "$(date +%Y%m%d%H%M%S)" "$rand"
 }
 
+debup_lock_acquire() {
+    [[ "$DEBUP_LOCK_HELD" == "1" ]] && return 0
+    local lock_dir=""
+    lock_dir="$(dirname -- "$LOCK_FILE")"
+    if [[ "$LOCK_FILE_DEFAULT" == "true" ]]; then
+        # Shared lock file directly in the system lock directory. The
+        # directory is root-owned (and sticky when world-writable), while
+        # the file is world-writable so every local user and the GUI can
+        # open it without replacing it.
+        [[ -d "$lock_dir" && ! -L "$lock_dir" ]] || return 1
+        local dir_owner="" dir_mode=""
+        dir_owner="$(stat -c %u "$lock_dir" 2>/dev/null)" || return 1
+        dir_mode="$(stat -c %a "$lock_dir" 2>/dev/null)" || return 1
+        [[ "$dir_owner" == "0" ]] || return 1
+        if (( (8#$dir_mode & 022) != 0 )); then
+            (( (8#$dir_mode & 01000) != 0 )) || return 1
+        fi
+        if [[ ! -e "$LOCK_FILE" ]]; then
+            ( umask 000; : >> "$LOCK_FILE" ) 2>/dev/null ||
+                $ELEVATE install -m 0666 /dev/null "$LOCK_FILE" >/dev/null 2>&1 || return 1
+        fi
+    else
+        local owner="" mode=""
+        if [[ ! -d "$lock_dir" ]]; then
+            $ELEVATE install -d -m 0700 "$lock_dir" >/dev/null 2>&1 || return 1
+        fi
+        owner="$(stat -c %u "$lock_dir" 2>/dev/null)" || return 1
+        [[ "$owner" == "0" || "$owner" == "$EUID" ]] || return 1
+        mode="$(stat -c %a "$lock_dir" 2>/dev/null)" || return 1
+        [[ "$mode" == "700" ]] || $ELEVATE chmod 0700 "$lock_dir" >/dev/null 2>&1 || return 1
+        [[ ! -L "$lock_dir" ]] || return 1
+        if [[ ! -e "$LOCK_FILE" ]]; then
+            $ELEVATE install -m 0600 /dev/null "$LOCK_FILE" >/dev/null 2>&1 || return 1
+        fi
+    fi
+    [[ ! -L "$LOCK_FILE" && -f "$LOCK_FILE" ]] || return 1
+    local owner="" mode=""
+    owner="$(stat -c %u "$LOCK_FILE" 2>/dev/null)" || return 1
+    mode="$(stat -c %a "$LOCK_FILE" 2>/dev/null)" || return 1
+    if [[ "$LOCK_FILE_DEFAULT" == "true" ]]; then
+        [[ "$mode" == "666" ]] || $ELEVATE chmod 0666 "$LOCK_FILE" >/dev/null 2>&1 || return 1
+    else
+        [[ "$owner" == "0" || "$owner" == "$EUID" ]] || return 1
+        [[ "$mode" == "600" ]] || $ELEVATE chmod 0600 "$LOCK_FILE" >/dev/null 2>&1 || return 1
+    fi
+    exec {DEBUP_LOCK_FD}>>"$LOCK_FILE" || return 1
+    local wait_seconds=30
+    if [[ "${DEBUP_TEST_MODE:-}" == "1" && "${DEBUP_LOCK_TIMEOUT:-}" =~ ^[0-9]+$ ]]; then
+        wait_seconds="$DEBUP_LOCK_TIMEOUT"
+    fi
+    if ! flock -w "$wait_seconds" "$DEBUP_LOCK_FD"; then
+        eval "exec ${DEBUP_LOCK_FD}>&-"
+        DEBUP_LOCK_FD=""
+        return 2
+    fi
+    DEBUP_LOCK_HELD=1
+    return 0
+}
+
+debup_lock_release() {
+    [[ "$DEBUP_LOCK_HELD" == "1" ]] || return 0
+    flock -u "$DEBUP_LOCK_FD" 2>/dev/null || true
+    eval "exec ${DEBUP_LOCK_FD}>&-"
+    DEBUP_LOCK_FD=""
+    DEBUP_LOCK_HELD=0
+}
+
 debup_tx_secure_plan_dir() {
     [[ -d "$PLAN_DIR" && ! -L "$PLAN_DIR" ]] || return 1
     local owner="" mode=""
@@ -4328,6 +4406,39 @@ debup_remove() {
     debup_history_log "remove" "$PKG" "$REMOVE_REPO" "" "$REMOVE_OLD_VERSION" "" "true" ""
     return 0
 }
+
+DEBUP_COMMAND="${1:-}"
+DEBUP_NEEDS_LOCK=false
+case "$DEBUP_COMMAND" in
+    install|add|-a|-i|remove|-r|upgrade|-u|-U|pin|-p|unpin|-n) DEBUP_NEEDS_LOCK=true ;;
+    config) [[ "${2:-}" == "set" ]] && DEBUP_NEEDS_LOCK=true ;;
+    plan) DEBUP_NEEDS_LOCK=true ;;
+esac
+if [[ "$DEBUP_NEEDS_LOCK" == "true" ]]; then
+    lock_rc=0
+    debup_lock_acquire || lock_rc=$?
+    if [[ "$lock_rc" -ne 0 ]]; then
+        if [[ "$JSON_MODE" == "true" ]]; then
+            if [[ "$lock_rc" -eq 2 ]]; then
+                lock_code="lock_timeout"
+                lock_msg="another Debup operation holds the lock"
+            else
+                lock_code="lock_unavailable"
+                lock_msg="could not create or secure the Debup lock file"
+            fi
+            jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg command "$DEBUP_COMMAND" \
+                --arg message "$lock_msg" --arg code "$lock_code" \
+                '{schema: $schema, command: $command, errors: [{source: "debup", message: $message, code: $code}], complete: false}'
+        else
+            if [[ "$lock_rc" -eq 2 ]]; then
+                printf "${RED}%b${NC}\n" "${MSG_LOCK_TIMEOUT:-Another Debup operation is running; giving up after the lock wait.}" >&2
+            else
+                printf "${RED}%b${NC}\n" "${MSG_LOCK_UNAVAILABLE:-Unable to create or secure the Debup lock file.}" >&2
+            fi
+        fi
+        exit 1
+    fi
+fi
 
 if [ "$JSON_MODE" = "true" ]; then
     case "${1:-}" in

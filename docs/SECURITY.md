@@ -28,6 +28,14 @@ guides for operational detail):
   use `--no-remove`. Held (`apt-mark hold`) packages are refused.
   Debup never passes force options to dpkg (no `--force-*`, no
   `--allow-downgrade` bypasses).
+- **Mutation lock**: every state mutation serializes on
+  `/run/lock/debup.lock`. The lock directory is root-owned (sticky
+  when world-writable) and the lock file is 0666: any legitimate local
+  user or the GUI can open it, but cannot replace it. The first
+  non-root launch creates the file in that shared directory. The wait
+  is bounded to 30 seconds. A local user can deliberately hold the
+  lock and cause that bounded `lock_timeout`; this is the accepted
+  price of cross-user serialization.
 - **Secrets**: GitHub tokens are stored 0600, never printed, and
   never appear in JSON output (covered by a dedicated test).
 - **Filesystem**: temp work happens in a private mktemp directory,

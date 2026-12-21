@@ -14,6 +14,10 @@ export XDG_CONFIG_HOME="$TEST_DIR/home/config"
 export GITHUB_TOKEN=""
 export DRY_RUN=false
 export PATH="$TEST_DIR/mock-bin:$PATH"
+export DEBUP_TEST_MODE=1
+export DEBUP_LOCK_FILE="$TEST_DIR/debup.lock"
+export DEBUP_PLAN_DIR="$TEST_DIR/plans"
+export DEBUP_HISTORY_FILE="$TEST_DIR/history.jsonl"
 
 # The CLI requires root for its system configuration setup. Report root only
 # for the effective-UID check; preserve normal id behavior for other calls.
@@ -40,7 +44,11 @@ exit 0
 MOCK_COMMAND
     chmod 0755 "$TEST_DIR/mock-bin/$command_name"
 done
-chmod 0755 "$TEST_DIR/mock-bin/id"
+cat > "$TEST_DIR/mock-bin/sudo" <<'MOCK_SUDO'
+#!/usr/bin/env bash
+exec "$@"
+MOCK_SUDO
+chmod 0755 "$TEST_DIR/mock-bin/id" "$TEST_DIR/mock-bin/sudo"
 
 # Copy the real package tree and redirect only the hard-coded system config
 # directory into this test's temporary sandbox.
