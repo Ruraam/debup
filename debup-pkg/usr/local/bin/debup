@@ -33,8 +33,34 @@
 #
 #######################################################################
 
+DEBUP_SAFE_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+if [[ "${DEBUP_TEST_MODE:-}" == "1" ]]; then
+    PATH="${PATH}:${DEBUP_SAFE_PATH}"
+else
+    PATH="$DEBUP_SAFE_PATH"
+fi
+export PATH
+
+DRY_RUN=false
+JSON_MODE=false
+SEARCH_STREAM=false
+filtered_args=()
+for arg in "$@"; do
+    case "$arg" in
+        -d|--dry-run) DRY_RUN=true ;;
+        --json) JSON_MODE=true ;;
+        --jsonl) JSON_MODE=true; SEARCH_STREAM=true ;;
+        *) filtered_args+=("$arg") ;;
+    esac
+done
+set -- "${filtered_args[@]}"
+
 SYSTEM_LOCALE="${LC_ALL:-${LANG:-en}}"
 USER_LANG="${SYSTEM_LOCALE%%_*}"
+case "$USER_LANG" in
+    en|fr|de|es|it|pt) ;;
+    *) USER_LANG="en" ;;
+esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
 
@@ -93,15 +119,6 @@ if [[ "${DEBUP_TEST_MODE:-}" == "1" ]]; then
 fi
 DEBUP_LOCK_HELD=0
 DEBUP_LOCK_FD=""
-DEBUP_PROBE_CONCURRENCY=4
-if [[ -r "${CONF_DIR}/config.sh" ]]; then
-    # shellcheck source=/dev/null
-    source "${CONF_DIR}/config.sh"
-fi
-[[ "$DEBUP_PROBE_CONCURRENCY" =~ ^[0-9]+$ ]] || DEBUP_PROBE_CONCURRENCY=4
-if [[ "$DEBUP_PROBE_CONCURRENCY" -lt 1 ]]; then DEBUP_PROBE_CONCURRENCY=1; fi
-if [[ "$DEBUP_PROBE_CONCURRENCY" -gt 16 ]]; then DEBUP_PROBE_CONCURRENCY=16; fi
-
 TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/debup.XXXXXX") || {
     printf 'Unable to create a secure temporary directory.\n' >&2
     exit 1
@@ -117,6 +134,20 @@ trap 'exit 130' INT TERM
 
 CACHE_API_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/debup/api"
 
+# Root-owned and not writable by group/others (test trees may be owned by
+# the invoking user, never in production).
+debup_source_trusted() {
+    local file="$1" owner="" mode=""
+    [[ -f "$file" ]] || return 1
+    owner="$(stat -c %u "$file" 2>/dev/null)" || return 1
+    mode="$(stat -c %a "$file" 2>/dev/null)" || return 1
+    if [[ "$owner" != "0" ]]; then
+        [[ "${DEBUP_TEST_MODE:-}" == "1" && "$owner" == "$EUID" ]] || return 1
+    fi
+    (( (8#$mode & 022) == 0 )) || return 1
+    return 0
+}
+
 if [ -d "/usr/local/share/debup/locales" ]; then
     LOCALE_DIR="/usr/local/share/debup/locales"
 elif [ -d "/usr/share/debup/locales" ]; then
@@ -129,6 +160,21 @@ else
     LOCALE_DIR=""
 fi
 
+if [ -n "$LOCALE_DIR" ]; then
+    case "$LOCALE_DIR" in
+        "$SCRIPT_DIR"|"$SCRIPT_DIR"/*) ;;
+        *)
+            for locale_file in "${LOCALE_DIR}/en.sh" "${LOCALE_DIR}/${USER_LANG}.sh"; do
+                [[ -f "$locale_file" ]] || continue
+                if ! debup_source_trusted "$locale_file"; then
+                    printf 'Refusing to load %s: it must be root-owned and not group/other writable.\n' "$locale_file" >&2
+                    exit 1
+                fi
+            done
+            ;;
+    esac
+fi
+
 if [ -n "$LOCALE_DIR" ] && [ -f "${LOCALE_DIR}/en.sh" ]; then
     # shellcheck source=/dev/null
     source "${LOCALE_DIR}/en.sh"
@@ -138,6 +184,19 @@ if [ -n "$LOCALE_DIR" ] && [ "$USER_LANG" != "en" ] && [ -f "${LOCALE_DIR}/${USE
     # shellcheck source=/dev/null
     source "${LOCALE_DIR}/${USER_LANG}.sh"
 fi
+
+DEBUP_PROBE_CONCURRENCY=4
+if [[ -e "${CONF_DIR}/config.sh" ]]; then
+    if ! debup_source_trusted "${CONF_DIR}/config.sh"; then
+        printf "${RED}%b${NC}\n" "$(printf "${MSG_UNTRUSTED_CONFIG:-Refusing to load %s: it must be root-owned and not group/other writable.}" "${CONF_DIR}/config.sh")" >&2
+        exit 1
+    fi
+    # shellcheck source=/dev/null
+    source "${CONF_DIR}/config.sh"
+fi
+[[ "$DEBUP_PROBE_CONCURRENCY" =~ ^[0-9]+$ ]] || DEBUP_PROBE_CONCURRENCY=4
+if [[ "$DEBUP_PROBE_CONCURRENCY" -lt 1 ]]; then DEBUP_PROBE_CONCURRENCY=1; fi
+if [[ "$DEBUP_PROBE_CONCURRENCY" -gt 16 ]]; then DEBUP_PROBE_CONCURRENCY=16; fi
 
 BOLD=$'\033[1m'
 RED=$'\033[0;31m'
@@ -246,6 +305,8 @@ else
     DISTRO_PREF="debian"
 fi
 
+ELEVATE=""
+ELEVATE_AVAILABLE=true
 if [ "$EUID" -eq 0 ]; then
     ELEVATE=""
 elif command -v sudo >/dev/null 2>&1; then
@@ -253,9 +314,16 @@ elif command -v sudo >/dev/null 2>&1; then
 elif command -v doas >/dev/null 2>&1; then
     ELEVATE="doas"
 else
-    echo -e "${RED}${MSG_ERR_NO_ELEVATE:-Erreur: sudo ou doas requis.}${NC}" >&2
-    exit 1
+    ELEVATE_AVAILABLE=false
 fi
+
+debup_require_elevation() {
+    if [[ "$ELEVATE_AVAILABLE" != "true" ]]; then
+        echo -e "${RED}${MSG_ERR_NO_ELEVATE:-Erreur: sudo ou doas requis.}${NC}" >&2
+        return 1
+    fi
+    return 0
+}
 
 missing=0
 for cmd in curl jq dpkg dpkg-deb apt apt-get apt-cache apt-mark sha256sum awk flock; do
@@ -268,19 +336,21 @@ if [ "$missing" -eq 1 ]; then
     exit 1
 fi
 
-if [ ! -d "$CONF_DIR" ]; then
-    $ELEVATE mkdir -p "$CONF_DIR" || {
-        printf "${RED}%b${NC}\n" "$(printf "$MSG_ERR_CREATE_DIR" "$CONF_DIR")" >&2
-        exit 1
-    }
-fi
-
-if [ ! -f "$SOURCES_FILE" ]; then
-    if ! $ELEVATE install -D -m 0644 /dev/null "$SOURCES_FILE"; then
-        printf "${RED}%b${NC}\n" "$(printf "$MSG_ERR_CREATE_FILE" "$SOURCES_FILE")" >&2
-        exit 1
+debup_ensure_conf() {
+    if [ ! -d "$CONF_DIR" ]; then
+        $ELEVATE mkdir -p "$CONF_DIR" || {
+            printf "${RED}%b${NC}\n" "$(printf "$MSG_ERR_CREATE_DIR" "$CONF_DIR")" >&2
+            return 1
+        }
     fi
-fi
+    if [ ! -f "$SOURCES_FILE" ]; then
+        if ! $ELEVATE install -D -m 0644 /dev/null "$SOURCES_FILE"; then
+            printf "${RED}%b${NC}\n" "$(printf "$MSG_ERR_CREATE_FILE" "$SOURCES_FILE")" >&2
+            return 1
+        fi
+    fi
+    return 0
+}
 
 atomic_replace_sources() {
     local content_file="$1"
@@ -402,29 +472,6 @@ run_apt_styled() {
     status=${PIPESTATUS[0]}
     return "$status"
 }
-
-DRY_RUN=false
-JSON_MODE=false
-SEARCH_STREAM=false
-filtered_args=()
-for arg in "$@"; do
-    case "$arg" in
-        -d|--dry-run)
-            DRY_RUN=true
-            ;;
-        --json)
-            JSON_MODE=true
-            ;;
-        --jsonl)
-            JSON_MODE=true
-            SEARCH_STREAM=true
-            ;;
-        *)
-            filtered_args+=("$arg")
-            ;;
-    esac
-done
-set -- "${filtered_args[@]}"
 
 filter_compatible_debs() {
     local assets="$1"
@@ -4438,6 +4485,8 @@ if [[ "$DEBUP_NEEDS_LOCK" == "true" ]]; then
         fi
         exit 1
     fi
+    debup_require_elevation || exit 1
+    debup_ensure_conf || exit 1
 fi
 
 if [ "$JSON_MODE" = "true" ]; then

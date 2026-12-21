@@ -14,6 +14,8 @@ export XDG_CONFIG_HOME="$TEST_DIR/home/config"
 export GITHUB_TOKEN=""
 export DRY_RUN=false
 export PATH="$TEST_DIR/mock-bin:$PATH"
+# Explicit test mode keeps the mocked PATH and redirects the plan store,
+# lock and history away from the real system locations.
 export DEBUP_TEST_MODE=1
 export DEBUP_LOCK_FILE="$TEST_DIR/debup.lock"
 export DEBUP_PLAN_DIR="$TEST_DIR/plans"

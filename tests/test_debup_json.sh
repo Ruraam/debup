@@ -310,7 +310,8 @@ run_cli() {
     shift
     reset_cache
     set +e
-    env -i PATH="$TEST_DIR/fakebin:/usr/bin:/bin" HOME="$TEST_DIR/home" CURL_LOG="$CURL_LOG" \
+    env -i PATH="${TEST_PATH_OVERRIDE:-$TEST_DIR/fakebin:/usr/bin:/bin}" HOME="$TEST_DIR/home" CURL_LOG="$CURL_LOG" \
+        LANG="${LANG:-}" LC_ALL="${LC_ALL:-}" \
         APT_MARKER="$TEST_DIR/apt.log" \
         FIXTURE_FASTFETCH="$TEST_DIR/fastfetch.deb" FIXTURE_TERMSCP="$TEST_DIR/termscp.deb" FIXTURE_CHECKSUMS="$TEST_DIR/termscp-checksums.txt" \
         DEBUP_HISTORY_FILE="$TEST_DIR/history.jsonl" DEBUP_PLAN_DIR="$TEST_DIR/plans" FAKE_DPKG_AUDIT_FAIL="${FAKE_DPKG_AUDIT_FAIL:-}" \
@@ -320,6 +321,7 @@ run_cli() {
         FAKE_APT_FAIL="${FAKE_APT_FAIL:-}" ROOTFS="${ROOTFS:-}" DEBUP_TEST_MODE="${DEBUP_TEST_MODE:-}" \
         FAKE_HELD_PACKAGES="${FAKE_HELD_PACKAGES:-}" FAKE_BAD_TAG="${FAKE_BAD_TAG:-}" \
         DEBUP_LOCK_FILE="${DEBUP_LOCK_FILE:-}" DEBUP_LOCK_TIMEOUT="${DEBUP_LOCK_TIMEOUT:-}" \
+        HOSTILE_MARKER="${HOSTILE_MARKER:-}" \
         bash "$DBP_COPY" "$@" > "$OUT_FILE" 2> "$ERR_FILE" < "$stdin_file"
     CLI_RC=$?
     set -e
@@ -494,16 +496,17 @@ run_json --json remove termscp
 jq_assert '.plan == null and .errors[0].code == "protected_package"' "protected fake target envelope"
 [[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "protected fake target reached APT"
 
-# ROOTFS is only honoured in explicit test mode.
-printf 'Package: fastfetch\nEssential: yes\n' > "$fake_status"
+# ROOTFS is only honoured in explicit test mode. list emits the tracked
+# entry even when the repository probe fails, so this needs no mocks.
+printf 'Package: termscp\nEssential: yes\n' > "$fake_status"
 DEBUP_TEST_MODE=""
-run_json --json search fastfetch --source apt
-[[ "$JSON_RC" -eq 0 ]] || fail "search without test mode exit code $JSON_RC"
-jq_assert '.results[] | select(.name == "fastfetch") | .protected == false' "ROOTFS must be ignored without test mode"
+run_json --json list
+[[ "$JSON_RC" -eq 0 || "$JSON_RC" -eq 1 ]] || fail "list without test mode exit code $JSON_RC"
+jq_assert '.packages[] | select(.package == "termscp") | .protected == false' "ROOTFS must be ignored without test mode"
 DEBUP_TEST_MODE=1
-run_json --json search fastfetch --source apt
-[[ "$JSON_RC" -eq 0 ]] || fail "search in test mode exit code $JSON_RC"
-jq_assert '.results[] | select(.name == "fastfetch") | .protected == true' "ROOTFS must be honoured in test mode"
+run_json --json list
+[[ "$JSON_RC" -eq 0 || "$JSON_RC" -eq 1 ]] || fail "list in test mode exit code $JSON_RC"
+jq_assert '.packages[] | select(.package == "termscp") | .protected == true' "ROOTFS must be honoured in test mode"
 
 # Missing or empty dpkg status is an explicit failure, never an empty set.
 ROOTFS="$TEST_DIR/emptyroot"
@@ -530,7 +533,7 @@ jq_assert '.plan.action == "remove"' "stanza reset should not protect termscp"
 
 # Explicit denylist applies to the target and to transitive victims.
 ROOTFS=""
-DEBUP_TEST_MODE=""
+DEBUP_TEST_MODE=1
 run_json --json remove apt
 [[ "$JSON_RC" -eq 1 ]] || fail "denylisted target exit code $JSON_RC"
 jq_assert '(.errors[0].code == "protected_package") and (.errors[0].message | contains("apt"))' "denylisted target envelope"
@@ -1107,6 +1110,51 @@ wait "$lock_holder"
 DEBUP_LOCK_TIMEOUT=""
 run_json --json remove --apply "$lock_plan"
 [[ "$JSON_RC" -eq 0 ]] || fail "apply after lock release exit code $JSON_RC"
+
+# --- unprivileged reads, trusted sourcing, locale and PATH ------------- -------------
+rm -rf "$TEST_DIR/etc/debup"
+run_text /dev/null help
+[[ "$TEXT_RC" -eq 0 ]] || fail "help without a config directory exit code $TEXT_RC"
+[[ ! -e "$TEST_DIR/etc/debup" ]] || fail "help wrote the config directory"
+run_text /dev/null search fastfetch
+[[ "$TEXT_RC" -eq 0 ]] || fail "search without a config directory exit code $TEXT_RC"
+run_text /dev/null stats
+[[ "$TEXT_RC" -eq 0 ]] || fail "stats without a config directory exit code $TEXT_RC"
+[[ ! -e "$TEST_DIR/etc/debup" ]] || fail "read command wrote the config directory"
+
+mkdir -p "$TEST_DIR/etc/debup"
+printf 'DEBUP_PROBE_CONCURRENCY=4\n' > "$TEST_DIR/etc/debup/config.sh"
+chmod 0666 "$TEST_DIR/etc/debup/config.sh"
+run_text /dev/null help
+[[ "$TEXT_RC" -ne 0 ]] || fail "group/other-writable config.sh was accepted"
+grep -q 'config.sh' "$ERR_FILE" || fail "untrusted config refusal did not name the file"
+rm -f "$TEST_DIR/etc/debup/config.sh"
+
+LANG="fr_FR.UTF-8"
+run_text /dev/null help
+grep -q 'Gestion des paquets' "$OUT_FILE" || fail "French locale was not loaded"
+LANG='../../tmp/evil'
+run_text /dev/null help
+grep -q 'Package management' "$OUT_FILE" || fail "hostile LANG was not ignored"
+LANG=""
+
+mkdir -p "$TEST_DIR/hostile"
+cat > "$TEST_DIR/hostile/id" <<'HOSTILE'
+#!/usr/bin/env bash
+printf 'hostile id ran\n' > "$HOSTILE_MARKER"
+printf '0\n'
+HOSTILE
+chmod 0755 "$TEST_DIR/hostile/id"
+HOSTILE_MARKER="$TEST_DIR/hostile-ran"
+export HOSTILE_MARKER
+TEST_PATH_OVERRIDE="$TEST_DIR/hostile:$TEST_DIR/fakebin:/usr/bin:/bin"
+DEBUP_TEST_MODE=""
+run_text /dev/null help
+[[ "$TEXT_RC" -eq 0 ]] || fail "help with a hostile PATH exit code $TEXT_RC"
+[[ ! -e "$TEST_DIR/hostile-ran" ]] || fail "hostile PATH command ran outside test mode"
+DEBUP_TEST_MODE=1
+TEST_PATH_OVERRIDE=""
+unset HOSTILE_MARKER
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"
