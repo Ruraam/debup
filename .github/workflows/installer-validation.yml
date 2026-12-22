@@ -23,6 +23,7 @@ on:
       - "tests/test_package_scripts.sh"
       - "tests/test_cli_function_scope.sh"
       - "tests/test_cli_arguments.sh"
+      - "tests/test_workflow_pins.sh"
       - "debup-pkg/DEBIAN/**"
       - "debup-pkg/usr/local/bin/**"
       - ".github/workflows/apt-repo.yml"
@@ -46,22 +47,22 @@ on:
       - "tests/test_package_scripts.sh"
       - "tests/test_cli_function_scope.sh"
       - "tests/test_cli_arguments.sh"
+      - "tests/test_workflow_pins.sh"
       - "debup-pkg/DEBIAN/**"
       - "debup-pkg/usr/local/bin/**"
       - ".github/workflows/apt-repo.yml"
       - ".github/workflows/release-deb.yml"
       - ".github/workflows/installer-validation.yml"
 
-permissions:
-  contents: read
-
 jobs:
   installer-static-checks:
+    permissions:
+      contents: read
     name: Bash syntax and ShellCheck
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install ShellCheck
         run: |
@@ -91,6 +92,7 @@ jobs:
           bash -n tests/test_package_scripts.sh
           bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
+          bash -n tests/test_workflow_pins.sh
           bash -n debup-pkg/DEBIAN/postinst
           bash -n debup-pkg/DEBIAN/postrm
           bash -n debup-pkg/usr/local/bin/debup
@@ -119,6 +121,7 @@ jobs:
           shellcheck --severity=error tests/test_package_scripts.sh
           shellcheck --severity=error tests/test_cli_function_scope.sh
           shellcheck --severity=error tests/test_cli_arguments.sh
+          shellcheck --severity=error tests/test_workflow_pins.sh
           shellcheck --severity=error debup-pkg/DEBIAN/postinst
           shellcheck --severity=error debup-pkg/DEBIAN/postrm
           shellcheck --severity=error debup-pkg/usr/local/bin/debup
@@ -238,6 +241,8 @@ jobs:
           ! grep -Fq 'direct_download' scripts/sync_catalog.sh
 
   compatibility-matrix:
+    permissions:
+      contents: read
     name: Compatibility (${{ matrix.name }})
     runs-on: ubuntu-latest
     container:
@@ -265,7 +270,7 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates git
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install runtime and package build dependencies
         shell: bash
@@ -293,6 +298,7 @@ jobs:
           bash -n tests/test_package_scripts.sh
           bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
+          bash -n tests/test_workflow_pins.sh
           bash -n debup-pkg/DEBIAN/postinst
           bash -n debup-pkg/DEBIAN/postrm
           bash -n debup-pkg/usr/local/bin/debup
@@ -319,6 +325,7 @@ jobs:
           bash tests/test_package_scripts.sh
           bash tests/test_cli_function_scope.sh
           bash tests/test_cli_arguments.sh
+          bash tests/test_workflow_pins.sh
           cmp -s debup-pkg/usr/local/bin/debup debup-pkg/usr/local/bin/dbp
 
       - name: Build, install, and purge the DEB package
@@ -349,6 +356,8 @@ jobs:
           rmdir /etc/debup
 
   emulated-multiarch:
+    permissions:
+      contents: read
     name: Emulated (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
@@ -370,10 +379,10 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Enable QEMU emulation
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
         with:
           platforms: arm64,arm
 
@@ -406,6 +415,7 @@ jobs:
               bash -n tests/test_package_scripts.sh
               bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
+          bash -n tests/test_workflow_pins.sh
               bash -n debup-pkg/DEBIAN/postinst
               bash -n debup-pkg/DEBIAN/postrm
               bash -n debup-pkg/usr/local/bin/debup
@@ -422,6 +432,7 @@ jobs:
               bash tests/test_package_scripts.sh
               bash tests/test_cli_function_scope.sh
           bash tests/test_cli_arguments.sh
+          bash tests/test_workflow_pins.sh
               cmp -s debup-pkg/usr/local/bin/debup debup-pkg/usr/local/bin/dbp
 
               work_dir="$(mktemp -d)"

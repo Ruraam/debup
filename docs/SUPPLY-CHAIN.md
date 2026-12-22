@@ -24,3 +24,21 @@ opens or updates a single pull request.
 
 A synchronization is a reviewable data change, not a background push:
 `main` only changes through a human merge.
+
+## Updating an action pin
+
+Every third-party action is pinned to a full commit SHA with its
+readable version in a comment (`uses: owner/action@<40-hex> # vX.Y.Z`).
+To update one:
+
+1. List the tags of the action and pick the wanted version:
+
+   ```bash
+   gh api "repos/OWNER/ACTION/tags?per_page=100" |
+     jq -r '.[] | "\(.name) \(.commit.sha)"' | sort -V | tail
+   ```
+
+2. Replace both the SHA and the comment in the workflow.
+3. Run `bash tests/test_workflow_pins.sh` and the full validation suite.
+4. Never pin a moving tag such as `@v4` again.
+
