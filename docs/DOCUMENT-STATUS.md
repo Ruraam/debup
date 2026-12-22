@@ -15,6 +15,7 @@ after lots A–E unless a document says otherwise).
 | `docs/SECURITY.md` | current | 5.0.0, `49e465e` | Security model after lots C/D. |
 | `docs/JSON-API.md` | current | 5.0.0, `49e465e` | JSON schema 1 contract (expanded by lot E2). |
 | `docs/SUPPLY-CHAIN.md` | current | 5.0.0, `49e465e` | Catalog PR, action pins, APT provenance, installer, release gate. |
+| `docs/AUDIT-CLOSURE-2026-12-20.md` | current | 5.0.0, audit closed after lot E | Per-lot PRs, merge commits, evidence level and limitations. |
 | `docs/COMPATIBILITY-MATRIX.md` | partially stale | written for 4.x/early 5.0 | The 4.x fallback and JSON rows predate lots B–D; re-check before quoting a specific field. |
 | `docs/ARCHITECTURE-V5.md` | partially stale | written during 5.0 development | Some sections still describe the 4.2.3 shape and the `feat/debup-5.0` branch; the JSON/transaction sections were extended later. |
 | `docs/TRANSACTIONS.md` | partially stale | written for 4.2.3 / early 5.0 | The history and plan design is now implemented; the “Phase 5 design (planned)” section is a design record, not a statement that nothing exists. |
