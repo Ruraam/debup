@@ -150,6 +150,106 @@ message carries the human-readable cause):
 - `history_write_failed`: the transaction was applied but its history
   entry could not be written (`history_recorded:false`).
 
+## Envelope field reference
+
+The authoritative machine-readable list is
+[`json-contract.json`](json-contract.json). `tests/test_debup_json.sh`
+captures every envelope it produces and fails when a field is missing
+from the contract or when the contract documents a field that no real
+output carries. `errors[]` entries are `{source, message, code?}`.
+
+| Command | Top-level fields |
+|---|---|
+| `search` | `schema, command, query, source, results, errors, complete, skipped_incompatible, streamed, results_count` |
+| `info` / `inspect` | `schema, command, repo, data, errors, complete` |
+| `list` | `schema, command, packages, errors, complete` |
+| `updates` | `schema, command, apt, github, errors, complete` |
+| `stats` | `schema, command, apt_packages, github_tracked, pinned, cache_size_bytes, catalog, quota, network_ok, complete` |
+| `catalog` | `schema, command, entries, errors, complete` |
+| `config` | `schema, command, data, action, key, value, applied, dry_run, errors, complete` |
+| `history` | `schema, command, entry, entries, corrupt_lines, errors, complete` |
+| `doctor` | `schema, command, checks, errors, complete` |
+| `undo` | `schema, command, proposal, limitations, action, applied, transaction_id, errors, complete` |
+| `install` | `schema, command, action, plan, applied, dry_run, transaction_id, package, version_from, version_to, repo_from, repo_to, repo_updated, history_recorded, history_error, errors, complete` |
+| `remove` | `schema, command, action, plan, applied, dry_run, transaction_id, package, history_recorded, history_error, errors, complete` |
+| `upgrade` | `schema, command, action, plan, applied, dry_run, transaction_id, history_recorded, history_error, errors, complete` |
+| `plan` | `schema, command, action, plan, applied, transaction_id, cancelled, errors, complete` |
+| `update <package>` | `schema, command, action, plan, applied, transaction_id, errors, complete` |
+| unsupported command | `schema, command, error, message` |
+
+### Nested objects
+
+| Path | Fields |
+|---|---|
+| `search.results[]` | `name, description, source, repo, version_available, version_installed, architecture, compatible, size_bytes, state, protected, actions, limitations, expected_package, catalog_package` |
+| `plan` | `transaction_id, action, package, repo, source_from, source_to, requested_source, version_from, version_to, tag, asset, deb_sha256, size_bytes, simulate_sha256, fingerprint, expected_package, allow_downgrade, removals, subplans, held_skipped, subplan_errors, complete` |
+| `info.data` | `repo, description, stars, license, latest_tag, latest_version, published_at, system_architecture, compatible_debs, limitations` |
+| `info.data.compatible_debs[]` | `name, architecture, size_bytes` |
+| `config.data` | `version, authenticated, quota, sources, tracked_count, cache_size_bytes, catalog_entries, probe_concurrency, locked_packages` |
+| `config.data.sources[]` | `package, repo, status` |
+| `config.data.quota`, `stats.quota` | `remaining, limit, reset_at` |
+| `stats.github_tracked` | `count, names` |
+| `stats.catalog` | `entries` |
+| `updates.errors` | `apt, github` |
+| `updates.apt[]` | `name, installed_version, available_version` |
+| `updates.github[]` | `name, repo, installed_version, available_version` |
+| `list.packages[]` | `package, repo, status, installed_version, latest_version, latest_tag, state, protected, limitations` |
+| `doctor.checks[]` | `name, status, code, detail` |
+| `catalog.entries[]` | `name, repo, source, expected_package, architectures, category, description` |
+| `history.entries[]`, `history.entry` | `id, time, action, package, repo, source, old_version, new_version, success, error` |
+| `undo.proposal` | `action, package, repo, tag, from_version, current_version` |
+
+### Conditional fields and honest values
+
+- `search`: normal mode carries `results`; `--jsonl` ends with
+  `streamed:true` and `results_count` instead. Early usage errors may omit
+  `query` or `skipped_incompatible`.
+- `updates.errors` is an object (`apt`, `github`), unlike the
+  `errors` array of other envelopes.
+- `install`/`remove`/`upgrade`: `plan` is an object for a plan, `null`
+  for an error or apply envelope; `dry_run` only appears in a dry-run
+  apply; `history_recorded`/`history_error` only on apply. `applied:true`
+  with `complete:false` means the transaction happened but its history
+  entry could not be written (`history_write_failed`).
+- `plan` in the `plan --cancel` error envelope is `null`.
+- `config`: a read carries `data`; `set` carries
+  `action,key,value,applied` and, in dry-run, `dry_run`.
+- `undo`: `proposal` is `null` when there is nothing to undo;
+  `action,applied,transaction_id` appear only on apply.
+- `doctor.checks[].status` is `ok`, `warn`, `fail` or `skipped`;
+  `code` is `null` only for a successful check. `complete` is `false`
+  when a check failed or could not run.
+- `requested_source` is present on **install** plans (`apt`, `catalog`
+  or `github`, with `source_to` `apt` or `github`). Remove and upgrade
+  plans carry `source_from`/`source_to` only; this asymmetry is reported
+  for Rom to validate rather than changed silently.
+- `history entry` objects are only considered valid when they are JSON
+  objects with a numeric `id`; other lines are counted in
+  `corrupt_lines`.
+
+### Named error codes (additive within schema 1)
+
+- Catalog/identity: `catalog_package_not_found`,
+  `package_identity_mismatch`, `package_identity_ambiguous`,
+  `variant_asset_missing`, `variant_asset_ambiguous`.
+- Source/target: `invalid_target`, `invalid_source`,
+  `unknown_source_prefix`.
+- Release/version: `no_releases`, `invalid_release`,
+  `no_compatible_asset`, `invalid_release_version`,
+  `already_up_to_date`, `downgrade_refused`.
+- Download/validation: `download_failed`, `validation_failed`,
+  `checksum_failed`.
+- Transaction/plan: `plan_not_found`, `plan_expired`, `plan_invalid`,
+  `plan_stale`, `plan_incomplete`, `plan_partially_applied`,
+  `simulation_failed`, `removals_refused`, `package_held`,
+  `hold_check_failed`, `protected_package`,
+  `protected_set_unavailable`, `not_installed`, `apt_install_failed`,
+  `apt_remove_failed`, `postcondition_failed`, `tracking_failed`,
+  `progress_save_failed`.
+- History: `history_unreadable`, `history_corrupt_lines`,
+  `history_write_failed`.
+- Locking/API: `lock_timeout`, `lock_unavailable`, `api_failed`.
+
 ## Search result fields
 
 ```json

@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "exit_codes": {
+    "0": "complete success",
+    "1": "the command ran but verification was incomplete, or the operation was refused/failed",
+    "2": "usage error, unknown source prefix, or JSON output not supported for that command"
+  },
+  "envelopes": {
+    "unsupported": {
+      "fields": ["schema", "command", "error", "message"]
+    },
+    "search": {
+      "fields": ["schema", "command", "query", "source", "results", "errors", "complete", "skipped_incompatible", "streamed", "results_count"]
+    },
+    "info": {
+      "fields": ["schema", "command", "repo", "data", "errors", "complete"]
+    },
+    "inspect": {
+      "fields": ["schema", "command", "repo", "data", "errors", "complete"]
+    },
+    "list": {
+      "fields": ["schema", "command", "packages", "errors", "complete"]
+    },
+    "updates": {
+      "fields": ["schema", "command", "apt", "github", "errors", "complete"]
+    },
+    "stats": {
+      "fields": ["schema", "command", "apt_packages", "github_tracked", "pinned", "cache_size_bytes", "catalog", "quota", "network_ok", "complete"]
+    },
+    "catalog": {
+      "fields": ["schema", "command", "entries", "errors", "complete"]
+    },
+    "config": {
+      "fields": ["schema", "command", "data", "action", "key", "value", "applied", "dry_run", "errors", "complete"]
+    },
+    "history": {
+      "fields": ["schema", "command", "entry", "entries", "corrupt_lines", "errors", "complete"]
+    },
+    "doctor": {
+      "fields": ["schema", "command", "checks", "errors", "complete"]
+    },
+    "undo": {
+      "fields": ["schema", "command", "proposal", "limitations", "action", "applied", "transaction_id", "errors", "complete"]
+    },
+    "install": {
+      "fields": ["schema", "command", "action", "plan", "applied", "dry_run", "transaction_id", "package", "version_from", "version_to", "repo_from", "repo_to", "repo_updated", "history_recorded", "history_error", "errors", "complete"]
+    },
+    "remove": {
+      "fields": ["schema", "command", "action", "plan", "applied", "dry_run", "transaction_id", "package", "history_recorded", "history_error", "errors", "complete"]
+    },
+    "upgrade": {
+      "fields": ["schema", "command", "action", "plan", "applied", "dry_run", "transaction_id", "history_recorded", "history_error", "errors", "complete"]
+    },
+    "plan": {
+      "fields": ["schema", "command", "action", "plan", "applied", "transaction_id", "cancelled", "errors", "complete"]
+    },
+    "update": {
+      "fields": ["schema", "command", "action", "plan", "applied", "transaction_id", "errors", "complete"]
+    }
+  },
+  "nested": {
+    ".errors[]": ["source", "message", "code"],
+    "select(.command == \"search\") | .results[]": ["name", "description", "source", "repo", "version_available", "version_installed", "architecture", "compatible", "size_bytes", "state", "protected", "actions", "limitations", "expected_package", "catalog_package"],
+    ".plan": ["transaction_id", "action", "package", "repo", "source_from", "source_to", "requested_source", "version_from", "version_to", "tag", "asset", "deb_sha256", "size_bytes", "simulate_sha256", "fingerprint", "expected_package", "allow_downgrade", "removals", "subplans", "held_skipped", "subplan_errors", "complete"],
+    "select(.command == \"info\") | .data": ["repo", "description", "stars", "license", "latest_tag", "latest_version", "published_at", "system_architecture", "compatible_debs", "limitations"],
+    "select(.command == \"info\") | .data.compatible_debs[]": ["name", "architecture", "size_bytes"],
+    "select(.command == \"config\") | .data": ["version", "authenticated", "quota", "sources", "tracked_count", "cache_size_bytes", "catalog_entries", "probe_concurrency", "locked_packages"],
+    "select(.command == \"config\") | .data.sources[]": ["package", "repo", "status"],
+    "select(.command == \"config\") | .data.quota": ["remaining", "limit", "reset_at"],
+    "select(.command == \"stats\") | .quota": ["remaining", "limit", "reset_at"],
+    "select(.command == \"stats\") | .github_tracked": ["count", "names"],
+    "select(.command == \"stats\") | .catalog": ["entries"],
+    "select(.command == \"updates\") | .errors": ["apt", "github"],
+    "select(.command == \"updates\") | .apt[]": ["name", "installed_version", "available_version"],
+    "select(.command == \"updates\") | .github[]": ["name", "repo", "installed_version", "available_version"],
+    "select(.command == \"list\") | .packages[]": ["package", "repo", "status", "installed_version", "latest_version", "latest_tag", "state", "protected", "limitations"],
+    "select(.command == \"doctor\") | .checks[]": ["name", "status", "code", "detail"],
+    "select(.command == \"catalog\") | .entries[]": ["name", "repo", "source", "expected_package", "architectures", "category", "description"],
+    "select(.command == \"history\") | .entries[]": ["id", "time", "action", "package", "repo", "source", "old_version", "new_version", "success", "error"],
+    "select(.command == \"history\") | .entry": ["id", "time", "action", "package", "repo", "source", "old_version", "new_version", "success", "error"],
+    "select(.command == \"undo\") | .proposal": ["action", "package", "repo", "tag", "from_version", "current_version"]
+  }
+}
