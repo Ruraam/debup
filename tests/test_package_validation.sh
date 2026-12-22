@@ -83,6 +83,18 @@ if deb_version_matches_release_floor "1.2.2-1" "1.2.3"; then
     printf 'FAIL: package version older than release tag was accepted\n' >&2
     exit 1
 fi
+if deb_version_matches_release_floor "1.2.3-1" "!!"; then
+    printf 'FAIL: unconvertible release tag disabled the version floor\n' >&2
+    exit 1
+fi
+[[ -n "$DEB_VERSION_FLOOR_ERROR" ]] || {
+    printf 'FAIL: unconvertible release tag was not reported\n' >&2
+    exit 1
+}
+if deb_version_matches_release_floor "1.2.3-1" ""; then
+    printf 'FAIL: empty release version disabled the version floor\n' >&2
+    exit 1
+fi
 if ! deb_version_is_not_newer "1.2.3-1" "1.2.3-1"; then
     printf 'FAIL: identical installed package version was not detected\n' >&2
     exit 1

@@ -32,7 +32,7 @@ existing suites green and the text UI byte-identical outside `--json`:
 | Module | Contents (from today's dbp) | Phase |
 |---|---|---|
 | `json.sh` | schema-1 emission helpers (done) | 2 |
-| `auth.sh` | token loading/storage, `AUTH_HEADER` | 1 |
+| `auth.sh` | token loading/storage, `debup_curl` (token via stdin config) | 1 |
 | `config.sh` | paths, locale loading, elevate detection | 1 |
 | `cache.sh` | API cache + conditional requests (ETag) | 4 |
 | `github.sh` | `fetch_github_api` callers, release probing | 4 |

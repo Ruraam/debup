@@ -827,6 +827,45 @@ installs_after="$(grep -c -- '--no-remove install' "$TEST_DIR/apt.log")"
 [[ "$installs_before" == "$installs_after" ]] || fail "stale plan applied a transaction"
 rm -f "$TEST_DIR/simulate-v2"
 
+# --- release tag and downgrade are fail-closed ------------------------------------------
+FAKE_BAD_TAG=1
+run_json --json install fastfetch-cli/fastfetch
+[[ "$JSON_RC" -eq 1 ]] || fail "unconvertible tag JSON exit code $JSON_RC"
+jq_assert '(.plan == null) and (.errors[0].code == "invalid_release_version")' "unconvertible tag envelope"
+run_text /dev/null install fastfetch-cli/fastfetch -y
+[[ "$TEXT_RC" -eq 1 ]] || fail "unconvertible tag text exit code $TEXT_RC"
+grep -q 'invalid_release_version' "$ERR_FILE" || fail "unconvertible tag text refusal was not named"
+FAKE_BAD_TAG=""
+
+reset_dpkg_state
+run_json --json install veeso/termscp
+[[ "$JSON_RC" -eq 0 ]] || fail "downgrade plan exit code $JSON_RC"
+downgrade_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+jq '.transaction_id = $id | .version_to = "1.2.0" | .tag = "v1.2.0"' --arg id "$downgrade_id" \
+    "$TEST_DIR/plans/$downgrade_id.json" > "$TEST_DIR/plans/$downgrade_id.tmp" || fail "could not forge downgrade plan"
+chmod 600 "$TEST_DIR/plans/$downgrade_id.tmp"
+mv -f -- "$TEST_DIR/plans/$downgrade_id.tmp" "$TEST_DIR/plans/$downgrade_id.json"
+apt_before="$(count_lines "$TEST_DIR/apt.log")"
+run_json --json install --apply "$downgrade_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "downgrade apply exit code $JSON_RC"
+jq_assert '.errors[0].code == "downgrade_refused"' "downgrade apply envelope"
+[[ "$(count_lines "$TEST_DIR/apt.log")" == "$apt_before" ]] || fail "downgrade apply reached APT"
+[[ -f "$TEST_DIR/plans/$downgrade_id.json" ]] || fail "downgrade apply deleted the plan"
+run_json --json plan --cancel "$downgrade_id"
+
+run_json --json install veeso/termscp
+[[ "$JSON_RC" -eq 0 ]] || fail "version-floor plan exit code $JSON_RC"
+floor_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+jq '.transaction_id = $id | .version_to = "1.0.0"' --arg id "$floor_id" \
+    "$TEST_DIR/plans/$floor_id.json" > "$TEST_DIR/plans/$floor_id.tmp" || fail "could not forge floor plan"
+chmod 600 "$TEST_DIR/plans/$floor_id.tmp"
+mv -f -- "$TEST_DIR/plans/$floor_id.tmp" "$TEST_DIR/plans/$floor_id.json"
+run_json --json install --apply "$floor_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "plan below release floor exit code $JSON_RC"
+jq_assert '.errors[0].code == "plan_invalid" and (.errors[0].message | contains("below release tag"))' "plan below release floor envelope"
+run_json --json plan --cancel "$floor_id"
+reset_dpkg_state
+
 # --- remove plan/apply and protected refusal -------------------------------------------
 : > "$TEST_DIR/apt-purged.log"
 touch "$TEST_DIR/foreign-orphan"

@@ -197,3 +197,6 @@ MSG_VARIANT_ASSET_MISSING="Ningún archivo .deb coincide con la variante solicit
 MSG_VARIANT_ASSET_AMBIGUOUS="Varios archivos .deb coinciden con la variante solicitada del catálogo y la arquitectura."
 MSG_CATALOG_TARGET_SELECTED="Usando el paquete %s del catálogo desde %s (identidad Debian: %s)."
 MSG_UNKNOWN_SOURCE_PREFIX="Prefijo de origen desconocido '%s'; use catalog:<paquete> o apt:<paquete>."
+MSG_INVALID_RELEASE_VERSION="La etiqueta de versión %s no es una versión Debian válida; se rechaza."
+MSG_TOKEN_REFUSED="Token de GitHub rechazado (%s): %s"
+MSG_TOKEN_ANONYMOUS="Se continúa de forma anónima porque DEBUP_ALLOW_ANONYMOUS=1; el token rechazado se ignora."

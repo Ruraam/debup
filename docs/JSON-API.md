@@ -116,7 +116,11 @@ Plans are validated strictly when loaded, before any APT call: the
 action must match the command being applied, the transaction id must
 match both the file name and its format, package/repository/source
 fields, dpkg versions, SHA-256 fields, removals and upgrade subplans
-must all be coherent. Any mismatch is refused with
+must all be coherent. GitHub install plans also carry
+`expected_package` (the catalog Debian identity) and
+`allow_downgrade` (only true for an explicit undo); a tag that is not a
+valid dpkg version, or a `version_to` below the release tag, is
+refused as `plan_invalid`. Any mismatch is refused with
 `code:"plan_invalid"` and the plan is kept for inspection. Plan ids
 carry at least 128 bits of randomness. `/var/lib/debup/plans` is
 root-owned mode 0700 (a broader existing directory is tightened), and
@@ -124,6 +128,25 @@ plan files and staged packages are 0600; `DEBUP_PLAN_DIR` is honoured
 only with `DEBUP_TEST_MODE=1`. Plans written by older releases can be
 refused as `plan_invalid` after upgrading; they expire after 24 hours
 in any case.
+
+## Named refusal codes
+
+Codes are additive within schema 1 and appear in `errors[].code` (the
+message carries the human-readable cause):
+
+- `package_identity_mismatch`: the staged `.deb` declares another
+  `Package:` than the catalog identity the user selected.
+- `package_identity_ambiguous`: a repository has several catalog
+  variants and none was named (`catalog:<package>`).
+- `variant_asset_missing` / `variant_asset_ambiguous`: no asset, or
+  several assets, can be attributed unambiguously to the requested
+  variant and architecture.
+- `invalid_release_version`: the release tag or target version cannot
+  be converted to a valid dpkg version.
+- `downgrade_refused`: applying the plan would lower the installed
+  version without an explicit undo plan.
+- `history_write_failed`: the transaction was applied but its history
+  entry could not be written (`history_recorded:false`).
 
 ## Search result fields
 

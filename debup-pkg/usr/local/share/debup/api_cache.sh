@@ -11,6 +11,12 @@
 # that probe many repositories (search) must not report it as one.
 DEBUP_GITHUB_NOT_FOUND_RC=44
 
+# auth.sh replaces this with the token-safe implementation; tests and early
+# startup paths that source the cache helper alone still get a plain curl.
+if ! declare -F debup_curl >/dev/null 2>&1; then
+    debup_curl() { curl "$@"; }
+fi
+
 fetch_github_api() {
     local endpoint="${1:-}"
     local ttl="${2:-30}"
@@ -92,7 +98,7 @@ fetch_github_api() {
             fi
         fi
     fi
-    http_code=$(curl "${curl_args[@]}" "${AUTH_HEADER[@]}" \
+    http_code=$(debup_curl "${curl_args[@]}" \
         -H "Accept: application/vnd.github+json" \
         -H "User-Agent: debup-tool" \
         -D "$headers_file" \
