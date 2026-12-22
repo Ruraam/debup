@@ -36,6 +36,7 @@ on:
       - "tests/test_cli_arguments.sh"
       - "tests/test_workflow_pins.sh"
       - "tests/test_document_status.sh"
+      - "tests/container/**"
       - "debup-pkg/DEBIAN/**"
       - "debup-pkg/usr/local/bin/**"
       - ".github/workflows/apt-repo.yml"
@@ -72,6 +73,7 @@ on:
       - "tests/test_cli_arguments.sh"
       - "tests/test_workflow_pins.sh"
       - "tests/test_document_status.sh"
+      - "tests/container/**"
       - "debup-pkg/DEBIAN/**"
       - "debup-pkg/usr/local/bin/**"
       - ".github/workflows/apt-repo.yml"
@@ -126,6 +128,7 @@ jobs:
           bash -n tests/test_cli_arguments.sh
           bash -n tests/test_workflow_pins.sh
           bash -n tests/test_document_status.sh
+          bash -n tests/container/test_real_transaction.sh
           bash -n debup-pkg/DEBIAN/postinst
           bash -n debup-pkg/DEBIAN/postrm
           bash -n debup-pkg/usr/local/bin/debup
@@ -164,6 +167,7 @@ jobs:
           shellcheck --severity=error tests/test_cli_arguments.sh
           shellcheck --severity=error tests/test_workflow_pins.sh
           shellcheck --severity=error tests/test_document_status.sh
+          shellcheck --severity=error tests/container/test_real_transaction.sh
           shellcheck --severity=error debup-pkg/DEBIAN/postinst
           shellcheck --severity=error debup-pkg/DEBIAN/postrm
           shellcheck --severity=error debup-pkg/usr/local/bin/debup
@@ -353,6 +357,7 @@ jobs:
           bash -n tests/test_cli_arguments.sh
           bash -n tests/test_workflow_pins.sh
           bash -n tests/test_document_status.sh
+          bash -n tests/container/test_real_transaction.sh
           bash -n debup-pkg/DEBIAN/postinst
           bash -n debup-pkg/DEBIAN/postrm
           bash -n debup-pkg/usr/local/bin/debup
@@ -483,6 +488,7 @@ jobs:
           bash -n tests/test_cli_arguments.sh
           bash -n tests/test_workflow_pins.sh
           bash -n tests/test_document_status.sh
+          bash -n tests/container/test_real_transaction.sh
               bash -n debup-pkg/DEBIAN/postinst
               bash -n debup-pkg/DEBIAN/postrm
               bash -n debup-pkg/usr/local/bin/debup
@@ -523,4 +529,28 @@ jobs:
               test -f /etc/debup/custom.conf
               rm -f /etc/debup/custom.conf
               rmdir /etc/debup
+            '
+
+  container-transaction:
+    name: Real transaction (Debian 13 container)
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Run the real transaction test in a clean Debian container
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            debian:13 bash -lc '
+              set -Eeuo pipefail
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends bash curl jq dpkg-dev apt ca-certificates
+              bash tests/container/test_real_transaction.sh
             '
