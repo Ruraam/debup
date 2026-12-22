@@ -64,17 +64,24 @@ L'écosystème Debian est fiable. GitHub Releases héberge des milliers de proje
 
 **Installeur interactif (recommandé) :**
 
+L'installeur doit provenir d'un tag de release immuable, jamais de la branche `main` qui bouge. Téléchargez-le, vérifiez son SHA-256 publié **avant** de l'exécuter, puis inspectez-le :
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ruraam/debup/main/installer.sh | bash
+TAG=<tag-de-release>              # par exemple v5.0.0
+EXPECTED_SHA256=<sha256-publié>    # notes de release / installer.sh.sha256
+curl -fsSLO "https://raw.githubusercontent.com/Ruraam/debup/${TAG}/installer.sh"
+printf '%s  installer.sh\n' "$EXPECTED_SHA256" | sha256sum -c -
+less installer.sh
+bash installer.sh
 ```
 
 **Installation non interactive :**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ruraam/debup/main/installer.sh | bash -s -- --yes
+bash installer.sh --yes
 ```
 
-L'installeur présente les méthodes disponibles et vérifie l'empreinte de la clé du dépôt APT ainsi que les sommes des paquets téléchargés. Lisez l'installeur et ses avertissements de confiance avant exécution.
+L'installeur vise la même release épinglée, refuse un tag différent et vérifie la somme SHA-256 du `.deb` avant installation. Il épingle aussi l'empreinte de la clé du dépôt APT `0F43E2925658EB3CAC8BA4B6B3C2F87E36A62AE2` avant de lui faire confiance. Une somme SHA-256 prouve l'**intégrité** (le fichier reçu est celui publié), pas l'**authenticité** de l'éditeur : celle-ci vient de l'empreinte GPG épinglée ou du dépôt APT signé. Lisez l'installeur et ses avertissements de confiance avant exécution.
 
 **Installation alternative via deb-get :**
 

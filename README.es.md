@@ -64,15 +64,24 @@ Debian ofrece un ecosistema de paquetes fiable. GitHub Releases aloja miles de p
 
 ### Instalador interactivo
 
+El instalador debe venir de una etiqueta de release inmutable, nunca de la rama `main` en movimiento. Descárguelo, verifique su SHA-256 publicado **antes** de ejecutarlo e inspecciónelo:
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ruraam/debup/main/installer.sh | bash
+TAG=<tag-de-release>              # por ejemplo v5.0.0
+EXPECTED_SHA256=<sha256-publicado> # notas de release / installer.sh.sha256
+curl -fsSLO "https://raw.githubusercontent.com/Ruraam/debup/${TAG}/installer.sh"
+printf '%s  installer.sh\n' "$EXPECTED_SHA256" | sha256sum -c -
+less installer.sh
+bash installer.sh
 ```
 
 ### Instalación no interactiva
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ruraam/debup/main/installer.sh | bash -s -- --yes
+bash installer.sh --yes
 ```
+
+El instalador apunta a la misma release fijada, rechaza una etiqueta distinta y verifica el SHA-256 del `.deb` antes de instalarlo. También fija la huella de la clave del repositorio APT `0F43E2925658EB3CAC8BA4B6B3C2F87E36A62AE2` antes de confiar en ella. Un SHA-256 demuestra **integridad** (el archivo recibido es el publicado), no **autenticidad**: esta proviene de la huella GPG fijada o del repositorio APT firmado.
 
 Revisa las opciones y advertencias del instalador antes de continuar. Para automatización de producción, inspecciona el script y fija una revisión que hayas verificado.
 
