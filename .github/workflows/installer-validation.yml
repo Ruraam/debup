@@ -1,6 +1,7 @@
 name: Installer validation
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -9,6 +10,7 @@ on:
       - "installer.sh"
       - "scripts/sync_catalog.sh"
       - "tests/test_sync_catalog.sh"
+      - "tests/test_sync_catalog_workflow.sh"
       - "tests/test_search.sh"
       - "tests/test_debup_json.sh"
       - "tests/test_package_validation.sh"
@@ -31,6 +33,7 @@ on:
       - "installer.sh"
       - "scripts/sync_catalog.sh"
       - "tests/test_sync_catalog.sh"
+      - "tests/test_sync_catalog_workflow.sh"
       - "tests/test_search.sh"
       - "tests/test_debup_json.sh"
       - "tests/test_package_validation.sh"
@@ -69,7 +72,9 @@ jobs:
         run: |
           bash -n installer.sh
           bash -n scripts/sync_catalog.sh
+          bash -n scripts/summarize_catalog_diff.sh
           bash -n tests/test_sync_catalog.sh
+          bash -n tests/test_sync_catalog_workflow.sh
           bash -n tests/test_search.sh
           bash -n tests/test_debup_json.sh
           bash -n tests/test_package_validation.sh
@@ -95,7 +100,9 @@ jobs:
         run: |
           shellcheck --severity=error installer.sh
           shellcheck --severity=error scripts/sync_catalog.sh
+          shellcheck --severity=error scripts/summarize_catalog_diff.sh
           shellcheck --severity=error tests/test_sync_catalog.sh
+          shellcheck --severity=error tests/test_sync_catalog_workflow.sh
           shellcheck --severity=error tests/test_search.sh
           shellcheck --severity=error tests/test_debup_json.sh
           shellcheck --severity=error tests/test_package_validation.sh
@@ -273,7 +280,9 @@ jobs:
           set -Eeuo pipefail
           bash -n installer.sh
           bash -n scripts/sync_catalog.sh
+          bash -n scripts/summarize_catalog_diff.sh
           bash -n tests/test_sync_catalog.sh
+          bash -n tests/test_sync_catalog_workflow.sh
           bash -n tests/test_search.sh
           bash -n tests/test_debup_json.sh
           bash -n tests/test_package_validation.sh
@@ -306,6 +315,7 @@ jobs:
           bash tests/test_search.sh
           bash tests/test_debup_json.sh
           bash tests/test_sync_catalog.sh
+          bash tests/test_sync_catalog_workflow.sh
           bash tests/test_package_scripts.sh
           bash tests/test_cli_function_scope.sh
           bash tests/test_cli_arguments.sh
@@ -392,6 +402,7 @@ jobs:
               bash -n tests/test_search.sh
               bash -n tests/test_debup_json.sh
               bash -n tests/test_sync_catalog.sh
+              bash -n tests/test_sync_catalog_workflow.sh
               bash -n tests/test_package_scripts.sh
               bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
@@ -407,6 +418,7 @@ jobs:
               bash tests/test_search.sh
               bash tests/test_debup_json.sh
               bash tests/test_sync_catalog.sh
+              bash tests/test_sync_catalog_workflow.sh
               bash tests/test_package_scripts.sh
               bash tests/test_cli_function_scope.sh
           bash tests/test_cli_arguments.sh
