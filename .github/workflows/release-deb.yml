@@ -5,20 +5,16 @@ on:
   release:
     types: [published]
 
-permissions:
-  contents: write
-  actions: write
-  pages: write
-  id-token: write
-
 jobs:
   build-deb:
     name: Build Debian Package
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.release.tag_name }}
 
@@ -129,7 +125,7 @@ jobs:
           cat SHA256SUMS
 
       - name: Publish DEB to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ github.event.release.tag_name }}
           files: |
@@ -138,6 +134,10 @@ jobs:
 
   publish-apt-repo:
     name: Publish APT repository
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     if: ${{ !github.event.release.prerelease }}
     needs: build-deb
     uses: ./.github/workflows/apt-repo.yml
