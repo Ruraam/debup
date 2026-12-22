@@ -20,13 +20,22 @@ json_string_or_null() {
     fi
 }
 
+# Canonical decimal text for JSON: leading zeros removed, "000" -> "0".
+decimal_normalize() {
+    local value="${1-}"
+    while [[ "$value" == 0* && "${#value}" -gt 1 ]]; do
+        value="${value#0}"
+    done
+    printf '%s' "$value"
+}
+
 json_number_or_null() {
     case "${1-}" in
         ''|*[!0-9]*)
             printf 'null'
             ;;
         *)
-            printf '%s' "$1"
+            decimal_normalize "$1"
             ;;
     esac
 }

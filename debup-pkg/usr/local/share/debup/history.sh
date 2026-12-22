@@ -178,6 +178,8 @@ debup_history_parse_args() {
     done
     [[ "$HISTORY_LIMIT" =~ ^[0-9]+$ ]] || HISTORY_MODE="invalid"
     [[ "$prev" != "--limit" ]] || HISTORY_MODE="invalid"
+    [[ -z "$HISTORY_ID" ]] || HISTORY_ID="$(decimal_normalize "$HISTORY_ID")"
+    [[ -z "$HISTORY_LIMIT" ]] || HISTORY_LIMIT="$(decimal_normalize "$HISTORY_LIMIT")"
 }
 
 debup_history_text() {
@@ -270,122 +272,201 @@ debup_history_json() {
     [[ "$complete_json" == "true" ]]
 }
 
+debup_doctor_add() {
+    local name="$1" status="$2" code="$3" detail="$4"
+    jq -cn --arg name "$name" --arg status "$status" --arg code "$code" --arg detail "$detail" \
+        '{name: $name, status: $status, code: (if $code == "" then null else $code end), detail: $detail}' \
+        >> "$DEBUP_DOCTOR_FILE"
+}
+
 debup_doctor_collect() {
     DEBUP_DOCTOR_FILE="$(mktemp "${TEMP_DIR}/debup-doctor.XXXXXX")" || return 1
     : > "$DEBUP_DOCTOR_FILE"
-    local check_name="" check_status="" check_detail=""
-    local audit_out=""
-    audit_out="$(dpkg --audit 2>/dev/null)"
-    if [[ -z "$audit_out" ]]; then
-        check_name="dpkg_audit"; check_status="ok"; check_detail="no problems reported by dpkg --audit"
+
+    local audit_out="" audit_rc=0
+    audit_out="$(dpkg --audit 2>&1)" || audit_rc=$?
+    if [[ "$audit_rc" -ne 0 ]]; then
+        debup_doctor_add "dpkg_audit" "fail" "dpkg_audit_failed" \
+            "dpkg --audit failed (exit $audit_rc): $(printf '%s\n' "$audit_out" | head -n 1)"
+    elif [[ -n "$audit_out" ]]; then
+        debup_doctor_add "dpkg_audit" "fail" "dpkg_audit_problems" \
+            "$(printf '%s\n' "$audit_out" | head -n 1)"
     else
-        check_name="dpkg_audit"; check_status="fail"
-        check_detail="$(printf '%s\n' "$audit_out" | head -n 1)"
+        debup_doctor_add "dpkg_audit" "ok" "" "no problems reported by dpkg --audit"
     fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    local half_count=""
-    half_count="$(dpkg-query -W -f='${Status}\n' 2>/dev/null | grep -cE 'half-configured|unpacked' || true)"
-    if [[ "$half_count" =~ ^[0-9]+$ && "$half_count" -gt 0 ]]; then
-        check_name="half_configured"; check_status="fail"; check_detail="$half_count package(s) half-configured or unpacked"
+
+    local half_raw="" half_rc=0 half_count=0
+    half_raw="$(dpkg-query -W -f='${Status}\n' 2>/dev/null)" || half_rc=$?
+    if [[ "$half_rc" -ne 0 ]]; then
+        debup_doctor_add "half_configured" "fail" "dpkg_query_failed" \
+            "dpkg-query failed (exit $half_rc); package states are unknown"
     else
-        check_name="half_configured"; check_status="ok"; check_detail="no half-configured packages"
+        half_count="$(printf '%s\n' "$half_raw" | grep -cE 'half-configured|unpacked' || true)"
+        [[ "$half_count" =~ ^[0-9]+$ ]] || half_count=0
+        if [[ "$half_count" -gt 0 ]]; then
+            debup_doctor_add "half_configured" "fail" "dpkg_half_configured" \
+                "$half_count package(s) half-configured or unpacked"
+        else
+            debup_doctor_add "half_configured" "ok" "" "no half-configured packages"
+        fi
     fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
+
     if command -v flock >/dev/null 2>&1; then
         if flock -n /var/lib/dpkg/lock-frontend true 2>/dev/null; then
-            check_name="apt_lock"; check_status="ok"; check_detail="dpkg frontend lock is free"
+            debup_doctor_add "apt_lock" "ok" "" "dpkg frontend lock is free"
         else
-            check_name="apt_lock"; check_status="warn"; check_detail="another package manager holds the dpkg lock"
+            debup_doctor_add "apt_lock" "warn" "apt_lock_held" "another package manager holds the dpkg lock"
         fi
     else
-        check_name="apt_lock"; check_status="warn"; check_detail="flock unavailable; lock state unknown"
+        debup_doctor_add "apt_lock" "skipped" "apt_lock_unverified" "flock unavailable; lock state could not be checked"
     fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    if [[ -f "$SOURCES_FILE" ]]; then
-        local malformed=""
-        malformed="$(awk -F'|' 'NF != 2 || $1 !~ /^[a-z0-9][a-z0-9+.-]*$/ || $2 !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/ { bad++ } END { print bad + 0 }' "$SOURCES_FILE")"
-        local tracked_lines=""
-        tracked_lines="$(grep -vc '^[[:space:]]*#' "$SOURCES_FILE" 2>/dev/null || true)"
-        if [[ "$malformed" -gt 0 ]]; then
-            check_name="sources_list"; check_status="fail"; check_detail="$malformed malformed line(s) in $SOURCES_FILE"
-        else
-            check_name="sources_list"; check_status="ok"; check_detail="$tracked_lines tracked package(s), all lines valid"
-        fi
+
+    if [[ ! -e "$SOURCES_FILE" ]]; then
+        debup_doctor_add "sources_list" "ok" "" "no tracked packages file yet"
+    elif [[ ! -f "$SOURCES_FILE" || ! -r "$SOURCES_FILE" ]]; then
+        debup_doctor_add "sources_list" "fail" "sources_unreadable" \
+            "$SOURCES_FILE exists but is not a readable regular file"
     else
-        check_name="sources_list"; check_status="ok"; check_detail="no tracked packages file yet"
+        local malformed="" valid_lines=""
+        malformed="$(awk -F'|' '
+            /^[[:space:]]*#/ { next }
+            NF == 0 { next }
+            NF != 2 || $1 !~ /^[a-z0-9][a-z0-9+.-]*$/ || $2 !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/ { bad++ }
+            END { print bad + 0 }
+        ' "$SOURCES_FILE")" || malformed=""
+        valid_lines="$(awk -F'|' '
+            /^[[:space:]]*#/ { next }
+            NF == 0 { next }
+            NF == 2 && $1 ~ /^[a-z0-9][a-z0-9+.-]*$/ && $2 ~ /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/ { n++ }
+            END { print n + 0 }
+        ' "$SOURCES_FILE")" || valid_lines=0
+        if [[ ! "$malformed" =~ ^[0-9]+$ ]]; then
+            debup_doctor_add "sources_list" "fail" "sources_unreadable" "$SOURCES_FILE could not be parsed"
+        elif [[ "$malformed" -gt 0 ]]; then
+            debup_doctor_add "sources_list" "fail" "sources_invalid" \
+                "$malformed malformed line(s) in $SOURCES_FILE"
+        else
+            debup_doctor_add "sources_list" "ok" "" "$valid_lines tracked package(s), all lines valid"
+        fi
     fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
+
     local catalog_path="${SCRIPT_DIR}/../share/debup/curated_db.txt"
-    if [[ -r "$catalog_path" ]]; then
-        local catalog_count=""
-        catalog_count="$(wc -l < "$catalog_path" | tr -d ' ')"
-        check_name="catalog"; check_status="ok"; check_detail="$catalog_count curated entries"
+    if [[ ! -r "$catalog_path" ]]; then
+        debup_doctor_add "catalog" "fail" "catalog_unreadable" "curated catalog file is missing or unreadable"
     else
-        check_name="catalog"; check_status="warn"; check_detail="curated catalog file is missing"
-    fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    local gh_rem="" gh_limit=""
-    if debup_quota_fetch; then
-        gh_rem="$GH_REM"
-        gh_limit="$GH_LIMIT"
-    fi
-    if [[ -n "$gh_rem" && -n "$gh_limit" ]]; then
-        check_name="github_api"; check_status="ok"; check_detail="quota remaining $gh_rem/$gh_limit"
-    else
-        check_name="github_api"; check_status="warn"; check_detail="quota endpoint unreachable (offline or API error)"
-    fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
-    if [[ -f "$HISTORY_FILE" ]]; then
-        local hist_count="" last_fail=""
-        hist_count="$(wc -l < "$HISTORY_FILE" | tr -d ' ')"
-        last_fail="$(jq -R -s -r 'split("\n") | map(select(length > 0) | try fromjson catch empty) | map(select(.success == false)) | last // empty | "\(.action) \(.package) (\(.error // "failed"))"' "$HISTORY_FILE" 2>/dev/null)"
-        if [[ -n "$last_fail" ]]; then
-            check_name="history"; check_status="warn"; check_detail="$hist_count entries; last failure: $last_fail"
+        local catalog_out="" catalog_err="" catalog_err_file="" catalog_rc=0
+        catalog_out="$(mktemp "${TEMP_DIR}/debup-doctor-catalog.XXXXXX")"
+        catalog_err_file="$(mktemp "${TEMP_DIR}/debup-doctor-catalog-err.XXXXXX")"
+        catalog_scan "$catalog_path" "" > "$catalog_out" 2> "$catalog_err_file" || catalog_rc=$?
+        if [[ "$catalog_rc" -eq 2 ]]; then
+            debup_doctor_add "catalog" "fail" "catalog_unreadable" "curated catalog file could not be read"
+        elif [[ "$catalog_rc" -ne 0 ]]; then
+            local catalog_count=""
+            catalog_count="$(wc -l < "$catalog_err_file" | tr -d ' ')"
+            catalog_err="$(head -n 1 "$catalog_err_file")"
+            debup_doctor_add "catalog" "fail" "catalog_invalid" \
+                "$catalog_count invalid catalog line(s); first: $catalog_err"
         else
-            check_name="history"; check_status="ok"; check_detail="$hist_count entries, no failures"
+            local catalog_count=""
+            catalog_count="$(wc -l < "$catalog_out" | tr -d ' ')"
+            debup_doctor_add "catalog" "ok" "" "$catalog_count curated entries, all valid"
         fi
+        rm -f -- "$catalog_out" "$catalog_err_file"
+    fi
+
+    if debup_quota_fetch; then
+        debup_doctor_add "github_api" "ok" "" "quota remaining $GH_REM/$GH_LIMIT"
     else
-        check_name="history"; check_status="ok"; check_detail="no history recorded yet"
+        debup_doctor_add "github_api" "skipped" "github_api_unavailable" \
+            "quota endpoint unreachable (offline or API error); quota was not verified"
     fi
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
+
+    if [[ ! -e "$HISTORY_FILE" ]]; then
+        debup_doctor_add "history" "ok" "" "no history recorded yet"
+    elif [[ -L "$HISTORY_FILE" ]]; then
+        debup_doctor_add "history" "fail" "history_unreadable" "$HISTORY_FILE is a symlink"
+    elif ! debup_history_scan; then
+        debup_doctor_add "history" "fail" "history_unreadable" "$HISTORY_SCAN_ERROR"
+    elif [[ "$HISTORY_CORRUPT_COUNT" -gt 0 ]]; then
+        debup_doctor_add "history" "fail" "history_corrupt_lines" \
+            "$HISTORY_CORRUPT_COUNT corrupted line(s) (first at line $HISTORY_FIRST_CORRUPT_LINE)"
+    else
+        local hist_count="" last_fail=""
+        hist_count="$(jq 'length' <<< "$HISTORY_ENTRIES_JSON")"
+        last_fail="$(jq -r 'map(select(.success == false)) | last // empty | "\(.action) \(.package) (\(.error // "failed"))"' <<< "$HISTORY_ENTRIES_JSON")"
+        if [[ -n "$last_fail" ]]; then
+            debup_doctor_add "history" "warn" "" "$hist_count entries; last failure: $last_fail"
+        else
+            debup_doctor_add "history" "ok" "" "$hist_count entries, no failures"
+        fi
+        local hist_mode=""
+        hist_mode="$(stat -c %a "$HISTORY_FILE" 2>/dev/null || true)"
+        if [[ -n "$hist_mode" && "$hist_mode" != "600" ]]; then
+            debup_doctor_add "history_permissions" "warn" "history_permissions" \
+                "history mode is $hist_mode; the next write tightens it to 0600"
+        fi
+    fi
+
     debup_plan_prune_expired
-    local plan_count=0
-    if [[ -d "$PLAN_DIR" ]]; then
-        plan_count="$(find "$PLAN_DIR" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"
+    if [[ -e "$PLAN_DIR" && ( ! -d "$PLAN_DIR" || ! -r "$PLAN_DIR" || ! -x "$PLAN_DIR" ) ]]; then
+        debup_doctor_add "transaction_plans" "fail" "plans_unreadable" "$PLAN_DIR is not an accessible directory"
+    else
+        local plan_count=0
+        if [[ -d "$PLAN_DIR" ]]; then
+            plan_count="$(find "$PLAN_DIR" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"
+        fi
+        debup_doctor_add "transaction_plans" "ok" "" "$plan_count pending plan(s)"
     fi
-    check_name="transaction_plans"; check_status="ok"; check_detail="$plan_count pending plan(s)"
-    jq -cn --arg name "$check_name" --arg status "$check_status" --arg detail "$check_detail" '{name: $name, status: $status, detail: $detail}' >> "$DEBUP_DOCTOR_FILE"
+}
+
+debup_doctor_errors_json() {
+    jq -s -c '
+        [ .[]
+          | select(.status == "fail" or .status == "skipped")
+          | {source: "doctor", code: (.code // ("check_" + .name)), message: (.name + ": " + .detail)} ]
+    ' "$DEBUP_DOCTOR_FILE"
+}
+
+debup_doctor_return_code() {
+    if jq -s -e 'all(.[]; .status != "fail" and .status != "skipped")' "$DEBUP_DOCTOR_FILE" >/dev/null 2>&1; then
+        return 0
+    fi
+    return 1
 }
 
 debup_doctor_text() {
     debup_doctor_collect || return 1
     echo -e "${BLUE}---------------------------------------${NC}"
     printf "${BLUE}::${NC} ${BOLD}Debup doctor${NC}\n"
-    local line_name="" line_status="" line_detail=""
-    while IFS=$'\t' read -r line_name line_status line_detail; do
+    local line_name="" line_status="" line_code="" line_detail=""
+    while IFS=$'\t' read -r line_name line_status line_code line_detail; do
         case "$line_status" in
             ok) printf '  %s %s: %s\n' "${GREEN}[OK]${NC}" "$line_name" "$line_detail" ;;
             warn) printf '  %s %s: %s\n' "${YELLOW}[WARN]${NC}" "$line_name" "$line_detail" ;;
-            *) printf '  %s %s: %s\n' "${RED}[FAIL]${NC}" "$line_name" "$line_detail" ;;
+            skipped) printf '  %s %s [%s]: %s\n' "${GRAY}[SKIP]${NC}" "$line_name" "$line_code" "$line_detail" ;;
+            *) printf '  %s %s [%s]: %s\n' "${RED}[FAIL]${NC}" "$line_name" "$line_code" "$line_detail" ;;
         esac
-    done < <(jq -r '[.name, .status, .detail] | @tsv' "$DEBUP_DOCTOR_FILE")
+    done < <(jq -r '[.name, .status, (.code // ""), .detail] | @tsv' "$DEBUP_DOCTOR_FILE")
     echo -e "${BLUE}---------------------------------------${NC}"
     local failed=0
-    jq -s -e 'any(.[]; .status == "fail")' "$DEBUP_DOCTOR_FILE" >/dev/null 2>&1 && failed=1
+    debup_doctor_return_code || failed=1
     rm -f -- "$DEBUP_DOCTOR_FILE"
     return "$failed"
 }
 
 debup_doctor_json() {
     debup_doctor_collect || return 1
-    local checks_json="[]"
+    local checks_json="[]" errors_json="[]" complete_json=false
     checks_json="$(jq -s -c '.' "$DEBUP_DOCTOR_FILE")"
-    local failed=0
-    jq -s -e 'any(.[]; .status == "fail")' "$DEBUP_DOCTOR_FILE" >/dev/null 2>&1 && failed=1
+    errors_json="$(debup_doctor_errors_json)"
+    if debup_doctor_return_code; then
+        complete_json=true
+    fi
     rm -f -- "$DEBUP_DOCTOR_FILE"
     jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --argjson checks "$checks_json" \
-        '{schema: $schema, command: "doctor", checks: $checks, errors: [], complete: true}'
-    return "$failed"
+        --argjson errors "$errors_json" --argjson complete "$complete_json" \
+        '{schema: $schema, command: "doctor", checks: $checks, errors: $errors, complete: $complete}'
+    [[ "$complete_json" == "true" ]]
 }
 
 debup_undo_proposal() {
