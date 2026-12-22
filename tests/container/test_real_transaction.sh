@@ -58,6 +58,7 @@ make_deb() {
     local name="$1" version="$2"
     local src="${WORK}/build/${name}-${version}"
     mkdir -p "${src}/DEBIAN" "${src}/usr/share/doc/${name}"
+    chmod 0755 "${src}/DEBIAN"
     cat > "${src}/DEBIAN/control" <<EOF
 Package: ${name}
 Version: ${version}
@@ -65,6 +66,7 @@ Architecture: all
 Maintainer: E2E <e2e@example.invalid>
 Description: container fixture ${name} ${version}
 EOF
+    chmod 0644 "${src}/DEBIAN/control"
     printf 'fixture\n' > "${src}/usr/share/doc/${name}/data.txt"
     dpkg-deb --build "$src" "${WORK}/debs/${name}_${version}_all.deb" >/dev/null
 }

@@ -10,6 +10,8 @@ TEST_DIR="$(mktemp -d)"
 trap 'rm -rf -- "$TEST_DIR"' EXIT
 
 mkdir -p "$TEST_DIR/pkg/DEBIAN" "$TEST_DIR/pkg/usr/share/debup-validation"
+# dpkg-deb requires a world-readable control directory, whatever the caller umask.
+chmod 0755 "$TEST_DIR/pkg/DEBIAN"
 cat > "$TEST_DIR/pkg/DEBIAN/control" <<'EOF'
 Package: debup-validation-fixture
 Version: 1.2.3-1
@@ -17,6 +19,7 @@ Architecture: all
 Maintainer: Test Fixture <test@example.invalid>
 Description: Minimal package used by debup validation tests
 EOF
+chmod 0644 "$TEST_DIR/pkg/DEBIAN/control"
 printf 'fixture\n' > "$TEST_DIR/pkg/usr/share/debup-validation/fixture.txt"
 dpkg-deb --build "$TEST_DIR/pkg" "$TEST_DIR/valid.deb" >/dev/null
 

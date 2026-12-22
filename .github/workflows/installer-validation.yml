@@ -36,6 +36,7 @@ on:
       - "tests/test_cli_arguments.sh"
       - "tests/test_workflow_pins.sh"
       - "tests/test_document_status.sh"
+      - "tests/test_umask.sh"
       - "tests/container/**"
       - "debup-pkg/DEBIAN/**"
       - "debup-pkg/usr/local/bin/**"
@@ -73,6 +74,7 @@ on:
       - "tests/test_cli_arguments.sh"
       - "tests/test_workflow_pins.sh"
       - "tests/test_document_status.sh"
+      - "tests/test_umask.sh"
       - "tests/container/**"
       - "debup-pkg/DEBIAN/**"
       - "debup-pkg/usr/local/bin/**"
@@ -128,6 +130,7 @@ jobs:
           bash -n tests/test_cli_arguments.sh
           bash -n tests/test_workflow_pins.sh
           bash -n tests/test_document_status.sh
+          bash -n tests/test_umask.sh
           bash -n tests/container/test_real_transaction.sh
           bash -n debup-pkg/DEBIAN/postinst
           bash -n debup-pkg/DEBIAN/postrm
@@ -167,6 +170,7 @@ jobs:
           shellcheck --severity=error tests/test_cli_arguments.sh
           shellcheck --severity=error tests/test_workflow_pins.sh
           shellcheck --severity=error tests/test_document_status.sh
+          shellcheck --severity=error tests/test_umask.sh
           shellcheck --severity=error tests/container/test_real_transaction.sh
           shellcheck --severity=error debup-pkg/DEBIAN/postinst
           shellcheck --severity=error debup-pkg/DEBIAN/postrm
@@ -205,6 +209,12 @@ jobs:
 
       - name: Test CLI argument regressions
         run: bash tests/test_cli_arguments.sh
+
+      - name: Run the full suite under a restrictive umask
+        shell: bash
+        run: |
+          umask 077
+          bash scripts/run_test_suite.sh
 
       - name: Build and inspect Debian package
         shell: bash
@@ -357,6 +367,7 @@ jobs:
           bash -n tests/test_cli_arguments.sh
           bash -n tests/test_workflow_pins.sh
           bash -n tests/test_document_status.sh
+          bash -n tests/test_umask.sh
           bash -n tests/container/test_real_transaction.sh
           bash -n debup-pkg/DEBIAN/postinst
           bash -n debup-pkg/DEBIAN/postrm
@@ -391,6 +402,7 @@ jobs:
           bash tests/test_cli_arguments.sh
           bash tests/test_workflow_pins.sh
           bash tests/test_document_status.sh
+          bash tests/test_umask.sh
           cmp -s debup-pkg/usr/local/bin/debup debup-pkg/usr/local/bin/dbp
 
       - name: Build, install, and purge the DEB package
@@ -488,6 +500,7 @@ jobs:
           bash -n tests/test_cli_arguments.sh
           bash -n tests/test_workflow_pins.sh
           bash -n tests/test_document_status.sh
+          bash -n tests/test_umask.sh
           bash -n tests/container/test_real_transaction.sh
               bash -n debup-pkg/DEBIAN/postinst
               bash -n debup-pkg/DEBIAN/postrm
@@ -512,6 +525,7 @@ jobs:
           bash tests/test_cli_arguments.sh
           bash tests/test_workflow_pins.sh
           bash tests/test_document_status.sh
+          bash tests/test_umask.sh
               cmp -s debup-pkg/usr/local/bin/debup debup-pkg/usr/local/bin/dbp
 
               work_dir="$(mktemp -d)"
