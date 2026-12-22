@@ -177,6 +177,7 @@ Les options sont spécifiques aux commandes : `--dry-run` / `-d` prévisualise l
 ## 🔐 Modèle de sécurité
 
 - L'installeur APT épingle l'empreinte primaire GPG attendue avant de faire confiance à la clé du dépôt.
+- Le dépôt APT Debup est épinglé sous la priorité Debian (`Pin-Priority: 100`, `990` pour `debup` lui-même) afin de ne jamais masquer un paquet Debian de même nom ; les métadonnées du dépôt portent un `Valid-Until` borné.
 - Les téléchargements GitHub Releases sont comparés aux sommes SHA-256 publiées lorsque celles-ci sont disponibles.
 - Une somme prouve la cohérence avec le fichier de checksum publié ; elle n'authentifie pas à elle seule l'éditeur.
 - Les scripts mainteneur Debian peuvent s'exécuter en root. Inspectez les paquets inconnus avec `dbp inspect`.

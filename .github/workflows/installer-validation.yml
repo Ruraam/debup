@@ -9,8 +9,14 @@ on:
     paths:
       - "installer.sh"
       - "scripts/sync_catalog.sh"
+      - "scripts/summarize_catalog_diff.sh"
+      - "scripts/apt_provenance.sh"
+      - "scripts/apt_repo_distributions.sh"
       - "tests/test_sync_catalog.sh"
       - "tests/test_sync_catalog_workflow.sh"
+      - "tests/test_apt_provenance.sh"
+      - "tests/test_apt_repo_metadata.sh"
+      - "tests/test_apt_pinning.sh"
       - "tests/test_search.sh"
       - "tests/test_debup_json.sh"
       - "tests/test_package_validation.sh"
@@ -18,6 +24,9 @@ on:
       - "tests/test_auth_security.sh"
       - "tests/test_history.sh"
       - "curated_db.txt"
+      - "curated_arch.txt"
+      - "curated_desc.txt"
+      - "curated_extras.txt"
       - "debup-pkg/usr/local/share/debup/**"
       - ".github/workflows/sync-catalog.yml"
       - "tests/test_package_scripts.sh"
@@ -33,8 +42,14 @@ on:
     paths:
       - "installer.sh"
       - "scripts/sync_catalog.sh"
+      - "scripts/summarize_catalog_diff.sh"
+      - "scripts/apt_provenance.sh"
+      - "scripts/apt_repo_distributions.sh"
       - "tests/test_sync_catalog.sh"
       - "tests/test_sync_catalog_workflow.sh"
+      - "tests/test_apt_provenance.sh"
+      - "tests/test_apt_repo_metadata.sh"
+      - "tests/test_apt_pinning.sh"
       - "tests/test_search.sh"
       - "tests/test_debup_json.sh"
       - "tests/test_package_validation.sh"
@@ -42,6 +57,9 @@ on:
       - "tests/test_auth_security.sh"
       - "tests/test_history.sh"
       - "curated_db.txt"
+      - "curated_arch.txt"
+      - "curated_desc.txt"
+      - "curated_extras.txt"
       - "debup-pkg/usr/local/share/debup/**"
       - ".github/workflows/sync-catalog.yml"
       - "tests/test_package_scripts.sh"
@@ -67,15 +85,20 @@ jobs:
       - name: Install ShellCheck
         run: |
           sudo apt-get update
-          sudo apt-get install -y shellcheck
+          sudo apt-get install -y shellcheck reprepro
 
       - name: Validate Bash syntax
         run: |
           bash -n installer.sh
           bash -n scripts/sync_catalog.sh
           bash -n scripts/summarize_catalog_diff.sh
+          bash -n scripts/apt_provenance.sh
+          bash -n scripts/apt_repo_distributions.sh
           bash -n tests/test_sync_catalog.sh
           bash -n tests/test_sync_catalog_workflow.sh
+          bash -n tests/test_apt_provenance.sh
+          bash -n tests/test_apt_repo_metadata.sh
+          bash -n tests/test_apt_pinning.sh
           bash -n tests/test_search.sh
           bash -n tests/test_debup_json.sh
           bash -n tests/test_package_validation.sh
@@ -103,8 +126,13 @@ jobs:
           shellcheck --severity=error installer.sh
           shellcheck --severity=error scripts/sync_catalog.sh
           shellcheck --severity=error scripts/summarize_catalog_diff.sh
+          shellcheck --severity=error scripts/apt_provenance.sh
+          shellcheck --severity=error scripts/apt_repo_distributions.sh
           shellcheck --severity=error tests/test_sync_catalog.sh
           shellcheck --severity=error tests/test_sync_catalog_workflow.sh
+          shellcheck --severity=error tests/test_apt_provenance.sh
+          shellcheck --severity=error tests/test_apt_repo_metadata.sh
+          shellcheck --severity=error tests/test_apt_pinning.sh
           shellcheck --severity=error tests/test_search.sh
           shellcheck --severity=error tests/test_debup_json.sh
           shellcheck --severity=error tests/test_package_validation.sh
@@ -200,14 +228,17 @@ jobs:
           grep -Fq 'DEB_ARCH=$(dpkg-deb -f "$DEB_FILE" Architecture' installer.sh
           grep -Fq 'DEB_VERSION=$(dpkg-deb -f "$DEB_FILE" Version' installer.sh
           ! grep -Fq 'Falling back to first .deb' installer.sh
-          grep -Fq 'Architectures: amd64 arm64 armhf i386' .github/workflows/apt-repo.yml
+          grep -Fq 'Architectures: amd64 arm64 armhf i386' scripts/apt_repo_distributions.sh
           grep -Fq 'expected_version="${tag#v}"' .github/workflows/apt-repo.yml
           grep -Fq '[[ "$package_arch" == "all" ]]' .github/workflows/apt-repo.yml
           grep -Fq '[[ "$package_version" == "$expected_version" ]]' .github/workflows/apt-repo.yml
           grep -Fq 'expected_fingerprint="0F43E2925658EB3CAC8BA4B6B3C2F87E36A62AE2"' .github/workflows/apt-repo.yml
-          grep -Fq "find ../debs -type f -name '*.deb' -print | sort" .github/workflows/apt-repo.yml
+          grep -Fq "find \"\$root\" -type f -name '*.deb'" scripts/apt_provenance.sh
           grep -Fq 'reprepro includedeb stable "$deb"' .github/workflows/apt-repo.yml
           grep -Fq 'installer-pinned fingerprint' .github/workflows/apt-repo.yml
+          grep -Fq 'apt_provenance.sh verify' .github/workflows/apt-repo.yml
+          grep -Fq 'ValidFor: 7d' scripts/apt_repo_distributions.sh
+          grep -Fq 'debup.pref' installer.sh
           grep -Fq 'chmod 700 "$user_conf_dir"' debup-pkg/usr/local/bin/debup
           grep -Fq 'mv -f -- "$user_tmp" "$user_conf_dir/token"' debup-pkg/usr/local/bin/debup
           grep -Fq 'debup_info() {' debup-pkg/usr/local/bin/debup
@@ -277,7 +308,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           export DEBIAN_FRONTEND=noninteractive
-          apt-get install -y --no-install-recommends bash curl dpkg-dev jq python3
+          apt-get install -y --no-install-recommends bash curl dpkg-dev jq python3 reprepro
 
       - name: Validate Bash syntax
         shell: bash
@@ -286,8 +317,13 @@ jobs:
           bash -n installer.sh
           bash -n scripts/sync_catalog.sh
           bash -n scripts/summarize_catalog_diff.sh
+          bash -n scripts/apt_provenance.sh
+          bash -n scripts/apt_repo_distributions.sh
           bash -n tests/test_sync_catalog.sh
           bash -n tests/test_sync_catalog_workflow.sh
+          bash -n tests/test_apt_provenance.sh
+          bash -n tests/test_apt_repo_metadata.sh
+          bash -n tests/test_apt_pinning.sh
           bash -n tests/test_search.sh
           bash -n tests/test_debup_json.sh
           bash -n tests/test_package_validation.sh
@@ -322,6 +358,9 @@ jobs:
           bash tests/test_debup_json.sh
           bash tests/test_sync_catalog.sh
           bash tests/test_sync_catalog_workflow.sh
+          bash tests/test_apt_provenance.sh
+          bash tests/test_apt_repo_metadata.sh
+          bash tests/test_apt_pinning.sh
           bash tests/test_package_scripts.sh
           bash tests/test_cli_function_scope.sh
           bash tests/test_cli_arguments.sh
@@ -400,7 +439,7 @@ jobs:
               set -Eeuo pipefail
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
-              apt-get install -y --no-install-recommends bash curl dpkg-dev git jq python3
+              apt-get install -y --no-install-recommends bash curl dpkg-dev git jq python3 reprepro
 
               bash -n installer.sh
               bash -n tests/test_package_validation.sh
@@ -412,6 +451,9 @@ jobs:
               bash -n tests/test_debup_json.sh
               bash -n tests/test_sync_catalog.sh
               bash -n tests/test_sync_catalog_workflow.sh
+              bash -n tests/test_apt_provenance.sh
+              bash -n tests/test_apt_repo_metadata.sh
+              bash -n tests/test_apt_pinning.sh
               bash -n tests/test_package_scripts.sh
               bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
@@ -429,6 +471,9 @@ jobs:
               bash tests/test_debup_json.sh
               bash tests/test_sync_catalog.sh
               bash tests/test_sync_catalog_workflow.sh
+              bash tests/test_apt_provenance.sh
+              bash tests/test_apt_repo_metadata.sh
+              bash tests/test_apt_pinning.sh
               bash tests/test_package_scripts.sh
               bash tests/test_cli_function_scope.sh
           bash tests/test_cli_arguments.sh

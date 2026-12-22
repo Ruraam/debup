@@ -44,6 +44,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p debs
+          provenance="$RUNNER_TEMP/debup-apt-provenance.tsv"
+          : > "$provenance"
 
           # Enumerate published stable releases, oldest or newest order is
           # irrelevant to reprepro; every package version is indexed.
@@ -113,6 +115,7 @@ jobs:
                 echo "Error: GitHub asset digest mismatch for $tag/$asset_name." >&2
                 exit 1
               }
+              bash scripts/apt_provenance.sh record "$tag" "$release_dir/$asset_name" "$actual_digest" "$provenance"
             done
 
             expected_version="${tag#v}"
@@ -196,15 +199,7 @@ jobs:
             }
 
           mkdir -p public/conf
-          cat > public/conf/distributions <<EOF
-          Origin: debup
-          Label: debup
-          Codename: stable
-          Architectures: amd64 arm64 armhf i386
-          Components: main
-          Description: debup official repository
-          SignWith: $KEY_ID
-          EOF
+          bash scripts/apt_repo_distributions.sh "$KEY_ID" > public/conf/distributions
 
           # GitHub Actions cannot answer an interactive GPG passphrase prompt.
           # Require the dedicated CI signing key to be usable non-interactively.
@@ -214,16 +209,16 @@ jobs:
             --output "$RUNNER_TEMP/debup-signing-check.sig" \
             "$RUNNER_TEMP/debup-signing-check.txt"
 
-          cd public
-          # Packages are stored under debs/<release-tag>/; collect every
-          # validated package recursively and import them in stable order.
+          # Only artifacts backed by the release asset digest manifest are
+          # imported; an unlisted .deb under debs/ is refused by name.
           mapfile -t all_packages < <(
-            find ../debs -type f -name '*.deb' -print | sort
+            bash scripts/apt_provenance.sh verify "$RUNNER_TEMP/debup-apt-provenance.tsv" "$GITHUB_WORKSPACE/debs"
           )
           (("${#all_packages[@]}" > 0)) || {
             echo "Error: No packages are available for APT import." >&2
             exit 1
           }
+          cd public
           for deb in "${all_packages[@]}"; do
             reprepro includedeb stable "$deb"
           done
