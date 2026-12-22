@@ -1,7 +1,12 @@
 # Transactions, history and recovery — design
 
+> **Document status: partially stale** (written before the 2026-12-20 audit closed at `49e465e`) — see [Document status](DOCUMENT-STATUS.md). Do not quote version-specific claims as current.
+
 Current state (4.2.3, unchanged in 5.0-dev): every Debup transaction
-goes through the same guarded paths.
+goes through the same guarded paths. This is a design record: the
+history/plan sections were implemented and hardened by lots B–D, and
+their current contract lives in `docs/JSON-API.md` and
+`docs/SUPPLY-CHAIN.md`.
 
 - **Install/upgrade a GitHub package** (`check_and_update`): fetch
   release → select the single compatible asset → validate selection →

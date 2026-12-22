@@ -1,5 +1,7 @@
 # debup Documentation
 
+> **Document status: current** (debup 5.0.0, commit `49e465e`) — see [Document status](DOCUMENT-STATUS.md).
+
 <div align="center">
 
 **Choose your language**

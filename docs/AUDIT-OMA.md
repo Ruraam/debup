@@ -1,5 +1,7 @@
 # Audit of OMA (AOSC-Dev/oma) — inspiration, not dependency
 
+> **Document status: historical** (record kept for the audit trail) — see [Document status](DOCUMENT-STATUS.md). It does not describe current behaviour.
+
 Date: 2026-12-15. Source: `main` of https://github.com/AOSC-Dev/oma
 (shallow audit of README, workspace layout and the search/list/show/
 history subcommands). OMA is GPL-3.0, written in Rust as a workspace

@@ -4,6 +4,8 @@
 
 # debup
 
+> **Document status: current** (debup 5.0.0, commit `49e465e`) — see [Document status](docs/DOCUMENT-STATUS.md).
+
 ### The bridge between GitHub Releases and APT.
 
 **Discover · Inspect · Install · Track · Update**
@@ -37,7 +39,7 @@ Debian's package ecosystem is dependable. GitHub Releases host thousands of upst
 
 - **JSON API (schema 1):** `dbp --json` for search (including streamed NDJSON), catalog, inspect, stats, config, doctor, history and transactions — pure JSON on stdout, tokens never emitted. See [docs/JSON-API.md](docs/JSON-API.md).
 - **Transactional plans:** installs, removals and updates simulate first, preview their plan, and apply only after explicit confirmation and re-verification; plans can be cancelled and expire after 24 hours.
-- **Curated catalog:** 591 deb-get-synchronized entries with descriptions, categories and declared architectures.
+- **Curated catalog:** deb-get-synchronized entries with descriptions, categories and declared architectures.
 - **History, doctor, undo:** every transaction is journaled, `dbp doctor` diagnoses the system, and `dbp undo` reinstalls a verified previous GitHub release after a dry run.
 
 ## APT and GitHub in one workflow
@@ -63,7 +65,7 @@ Debian's package ecosystem is dependable. GitHub Releases host thousands of upst
 | 🔄 **Update tracking** | Check tracked GitHub applications alongside native APT updates. |
 | 🧪 **Dry-run** | Preview supported operations before applying changes. |
 | 🧾 **JSON API** | Schema-1 `--json` output and streamed `--jsonl` search for automation and GUIs. |
-| 📚 **Curated catalog** | 591 synchronized entries with descriptions, categories and declared architectures. |
+| 📚 **Curated catalog** | synchronized entries with descriptions, categories and declared architectures. |
 | 🩺 **Diagnostics & history** | `dbp doctor` health checks and a journal of every transaction. |
 | 📌 **Package holds** | Use native `apt-mark hold/unhold`. |
 | 🌍 **Localization** | CLI translations: EN, FR, DE, ES, IT and PT. |

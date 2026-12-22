@@ -1,9 +1,12 @@
 # Debup 5.0 architecture
 
+> **Document status: partially stale** (written before the 2026-12-20 audit closed at `49e465e`) — see [Document status](DOCUMENT-STATUS.md). Do not quote version-specific claims as current.
+
 Debup 5.0 is an evolution of 4.2.3, still a single Bash program with
 sourced helper libraries. No Rust, no Python/Node dependency, no
-telemetry. The `main` branch stays the published 4.x line; 5.0 work
-happens on `feat/debup-5.0`.
+telemetry. Development happened on `feat/debup-5.0`; 5.0 is now the
+released line on `main`. The sections below predate the 2026-12-20 audit
+in part; the transaction and JSON sections were extended by lots B–D.
 
 ## Current shape (4.2.3 + JSON slice)
 

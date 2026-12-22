@@ -1,5 +1,7 @@
 # Migration 4.x → 5.0
 
+> **Document status: historical** (record kept for the audit trail) — see [Document status](DOCUMENT-STATUS.md). It does not describe current behaviour.
+
 5.0 is an evolution of 4.2.3, not a rewrite. Upgrading is a normal
 package upgrade (`dbp -u` once 5.0 is the latest release, or
 `dpkg -i` of the published `.deb`); no data migration step runs.

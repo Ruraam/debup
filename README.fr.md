@@ -4,6 +4,8 @@
 
 # debup
 
+> **Document status: current** (debup 5.0.0, commit `49e465e`) — see [Document status](docs/DOCUMENT-STATUS.md).
+
 ### Le pont entre GitHub Releases et APT.
 
 **Découvrir · Inspecter · Installer · Suivre · Mettre à jour**
@@ -55,7 +57,7 @@ L'écosystème Debian est fiable. GitHub Releases héberge des milliers de proje
 | 🔄 **Suivi des mises à jour** | Vérifie les applications GitHub suivies avec les mises à jour APT natives. |
 | 🧪 **Dry-run** | Prévisualise les opérations compatibles avant application. |
 | 🧾 **API JSON** | Sortie `--json` schéma 1 et recherche `--jsonl` en flux pour l’automatisation et les interfaces graphiques. |
-| 📚 **Catalogue curaté** | 591 entrées synchronisées avec descriptions, catégories et architectures déclarées. |
+| 📚 **Catalogue curaté** | entrées synchronisées avec descriptions, catégories et architectures déclarées. |
 | 🩺 **Diagnostic & historique** | Contrôles `dbp doctor` et journal de chaque transaction. |
 | 📌 **Verrouillage** | Utilise `apt-mark hold/unhold`. |
 | 🌍 **Traductions** | CLI en EN, FR, DE, ES, IT et PT. |
@@ -117,7 +119,7 @@ L'installateur interactif propose trois méthodes : le dépôt APT officiel, la 
 
 - **API JSON (schéma 1) :** `dbp --json` pour la recherche (y compris le flux NDJSON), le catalogue, l’inspection, les statistiques, la configuration, le diagnostic, l’historique et les transactions — JSON pur sur stdout, jetons jamais affichés. Voir [docs/JSON-API.md](docs/JSON-API.md).
 - **Plans transactionnels :** installations, suppressions et mises à jour simulent d’abord, prévisualisent leur plan, puis s’appliquent seulement après confirmation explicite et re-vérification ; les plans peuvent être annulés et expirent après 24 heures.
-- **Catalogue curaté :** 591 entrées synchronisées depuis deb-get avec descriptions, catégories et architectures déclarées.
+- **Catalogue curaté :** entrées synchronisées depuis deb-get avec descriptions, catégories et architectures déclarées.
 - **Historique, diagnostic, annulation :** chaque transaction est journalisée, `dbp doctor` diagnostique le système, et `dbp undo` réinstalle une version GitHub précédente vérifiée après une simulation.
 
 ## ⚡ Démarrage rapide

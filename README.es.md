@@ -4,6 +4,8 @@
 
 # debup
 
+> **Document status: current** (debup 5.0.0, commit `49e465e`) — see [Document status](docs/DOCUMENT-STATUS.md).
+
 ### El puente entre GitHub Releases y APT.
 
 **Descubrir · Inspeccionar · Instalar · Seguir · Actualizar**
@@ -55,7 +57,7 @@ Debian ofrece un ecosistema de paquetes fiable. GitHub Releases aloja miles de p
 | **Seguimiento** | Comprueba nuevas versiones de proyectos GitHub registrados. |
 | **Dry-run** | Previsualiza las operaciones compatibles. |
 | **API JSON** | Salida `--json` esquema 1 y búsqueda `--jsonl` en streaming para automatización e interfaces gráficas. |
-| **Catálogo curado** | 591 entradas sincronizadas con descripciones, categorías y arquitecturas declaradas. |
+| **Catálogo curado** | entradas sincronizadas con descripciones, categorías y arquitecturas declaradas. |
 | **Diagnóstico e historial** | Comprobaciones `dbp doctor` y registro de cada transacción. |
 | **Bloqueo de paquetes** | Usa `apt-mark hold/unhold`. |
 | **Idiomas** | Mensajes CLI en inglés, francés, alemán, español, italiano y portugués. |
@@ -121,7 +123,7 @@ El instalador interactivo ofrece tres métodos: el repositorio APT oficial, la �
 
 - **API JSON (esquema 1):** `dbp --json` para búsqueda (incluido streaming NDJSON), catálogo, inspección, estadísticas, configuración, diagnóstico, historial y transacciones — JSON puro en stdout, tokens nunca mostrados. Ver [docs/JSON-API.md](docs/JSON-API.md).
 - **Planes transaccionales:** instalaciones, eliminaciones y actualizaciones simulan primero, previsualizan su plan y se aplican solo tras confirmación explícita y reverificación; los planes pueden cancelarse y caducan a las 24 horas.
-- **Catálogo curado:** 591 entradas sincronizadas desde deb-get con descripciones, categorías y arquitecturas declaradas.
+- **Catálogo curado:** entradas sincronizadas desde deb-get con descripciones, categorías y arquitecturas declaradas.
 - **Historial, diagnóstico, deshacer:** cada transacción se registra, `dbp doctor` diagnostica el sistema y `dbp undo` reinstala una versión anterior de GitHub verificada tras una simulación.
 
 ## Inicio rápido

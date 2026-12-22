@@ -1,5 +1,7 @@
 # Compatibility matrix — Debup ↔ DebAI-Launcher
 
+> **Document status: partially stale** (written before the 2026-12-20 audit closed at `49e465e`) — see [Document status](DOCUMENT-STATUS.md). Do not quote version-specific claims as current.
+
 Debup is independent software for any Debian/Ubuntu system. DebAI-Launcher
 is one consumer; the contract between them is the CLI text output of
 4.x and the JSON API of 5.0. Neither side may break the other:

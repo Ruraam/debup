@@ -1,5 +1,7 @@
 # Security model
 
+> **Document status: current** (debup 5.0.0, commit `49e465e`) — see [Document status](DOCUMENT-STATUS.md).
+
 Debup's protections are unchanged by 5.0 and were not weakened for
 the JSON API. Summary of the mechanisms in force (see the user
 guides for operational detail):

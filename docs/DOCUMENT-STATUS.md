@@ -1,0 +1,46 @@
+# Document status
+
+> **Document status: current** (debup 5.0.0, commit `49e465e`) — see [Document status](DOCUMENT-STATUS.md).
+
+Inventory of the repository documents at the end of the 2026-12-20 audit.
+Current status refers to **debup 5.0.0 at commit `49e465e`** (2026-12-22,
+after lots A–E unless a document says otherwise).
+
+| Document | Status | Version / commit | Notes |
+|---|---|---|---|
+| `README.md` | current | 5.0.0, `49e465e` | Installer, APT pinning and JSON summary reflect lots C/D. |
+| `README.fr.md` | current | 5.0.0, `49e465e` | Same content as the English README. |
+| `README.es.md` | current | 5.0.0, `49e465e` | Same content as the English README. |
+| `docs/README.md` | current | 5.0.0, `49e465e` | Documentation index. |
+| `docs/SECURITY.md` | current | 5.0.0, `49e465e` | Security model after lots C/D. |
+| `docs/JSON-API.md` | current | 5.0.0, `49e465e` | JSON schema 1 contract (expanded by lot E2). |
+| `docs/SUPPLY-CHAIN.md` | current | 5.0.0, `49e465e` | Catalog PR, action pins, APT provenance, installer, release gate. |
+| `docs/COMPATIBILITY-MATRIX.md` | partially stale | written for 4.x/early 5.0 | The 4.x fallback and JSON rows predate lots B–D; re-check before quoting a specific field. |
+| `docs/ARCHITECTURE-V5.md` | partially stale | written during 5.0 development | Some sections still describe the 4.2.3 shape and the `feat/debup-5.0` branch; the JSON/transaction sections were extended later. |
+| `docs/TRANSACTIONS.md` | partially stale | written for 4.2.3 / early 5.0 | The history and plan design is now implemented; the “Phase 5 design (planned)” section is a design record, not a statement that nothing exists. |
+| `docs/USER_GUIDE.md` | partially stale | written for 5.0.0 before lots B–D | Installer command updated; source selection, pins and plan details are superseded by `README.md`, `docs/JSON-API.md` and `docs/SUPPLY-CHAIN.md`. |
+| `docs/GUIDE_FR.md` | partially stale | written for 5.0.0 before lots B–D | Same scope as the English user guide. |
+| `docs/GUIA_ES.md` | partially stale | written for 5.0.0 before lots B–D | Same scope as the English user guide. |
+| `docs/TEST-MATRIX.md` | partially stale | written before lots C/D | The suite has grown; the authoritative list is `tests/test_*.sh` (see the release test summary). |
+| `docs/MIGRATION-V4-V5.md` | historical | 4.x → 5.0 migration | Kept as the migration record; not a description of the current code. |
+| `docs/AUDIT-OMA.md` | historical | audit input, 2026-12-15 | Inspiration analysis for OMA; not Debup behaviour. |
+| `docs/ROADMAP-V5.md` | historical | 5.0 development roadmap | Superseded by the shipped 5.0 code and the audit closure. |
+| `docs/VALIDATION-5.0.md` | historical | 5.0 experimental validation | On-device procedure from the experimental series; not a current test report. |
+| `docs/DOCUMENT-STATUS.md` | current | 5.0.0, `49e465e` | This inventory. |
+
+## Rules
+
+- A document marked **current** is expected to match the code; a contradiction
+  is a bug in the document.
+- A document marked **partially stale** is still useful but may contain claims
+  from an earlier version. Its status block names the scope that must not be
+  quoted as current.
+- A document marked **historical** is kept for the record. It never describes
+  current behaviour, even when its commands still work.
+
+Behaviour that changed across the audit and supersedes older text:
+`apt:`/`catalog:` explicit sources with APT priority and no fallback,
+catalog-based install identity, protected transaction history, honest
+`doctor`/JSON completeness, token handling without argv, fail-closed version
+floors, catalog synchronization through a reviewed pull request, pinned
+actions, APT provenance/pinning, and the verified installer.

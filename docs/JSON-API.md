@@ -1,5 +1,7 @@
 # Debup JSON API (schema version 1)
 
+> **Document status: current** (debup 5.0.0, commit `49e465e`) — see [Document status](DOCUMENT-STATUS.md).
+
 Machine-readable mode for `--json`. It exists so front-ends (for
 example DebAI-Launcher) never parse terminal text. Text mode without
 `--json` is unchanged.
