@@ -1,5 +1,7 @@
 # debup — User & Administrator Guide
 
+> **Document status: partially stale** (written before the 2026-12-20 audit closed at `49e465e`) — see [Document status](DOCUMENT-STATUS.md). Do not quote version-specific claims as current.
+
 **The bridge between GitHub Releases and APT.** This guide covers installation, daily use, configuration, package verification and APT repository publishing.
 
 - Repository: https://github.com/Ruraam/debup
@@ -27,17 +29,24 @@ Use a Debian/Ubuntu-based system with APT and dpkg. Administrative actions requi
 
 ### Interactive installer
 
+Download the installer from an immutable release tag and verify its published SHA-256 before running it:
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ruraam/debup/main/installer.sh | bash
+TAG=<release-tag>
+EXPECTED_SHA256=<published-sha256>
+curl -fsSLO "https://raw.githubusercontent.com/Ruraam/debup/${TAG}/installer.sh"
+printf '%s  installer.sh\n' "$EXPECTED_SHA256" | sha256sum -c -
+less installer.sh
+bash installer.sh
 ```
 
 ### Non-interactive installer
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ruraam/debup/main/installer.sh | bash -s -- --yes
+bash installer.sh --yes
 ```
 
-The installer offers the available installation methods. Review the displayed choices and trust prompts before proceeding. For production automation, inspect the installer and pin the revision you have reviewed rather than piping an unreviewed moving branch into a shell.
+The installer targets the same pinned release and verifies the `.deb` checksum. A checksum proves integrity, not authenticity: the APT key fingerprint is pinned separately.
 
 ### Upgrade
 

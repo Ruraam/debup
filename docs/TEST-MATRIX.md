@@ -1,5 +1,7 @@
 # Test matrix — Debup
 
+> **Document status: partially stale** (written before the 2026-12-20 audit closed at `49e465e`) — see [Document status](DOCUMENT-STATUS.md). Do not quote version-specific claims as current.
+
 | Area | Where | How |
 |---|---|---|
 | Bash syntax + ShellCheck (error severity) | CI static job | `bash -n` + `shellcheck --severity=error` on all scripts incl. `json.sh` |

@@ -35,6 +35,7 @@ on:
       - "tests/test_cli_function_scope.sh"
       - "tests/test_cli_arguments.sh"
       - "tests/test_workflow_pins.sh"
+      - "tests/test_document_status.sh"
       - "debup-pkg/DEBIAN/**"
       - "debup-pkg/usr/local/bin/**"
       - ".github/workflows/apt-repo.yml"
@@ -70,6 +71,7 @@ on:
       - "tests/test_cli_function_scope.sh"
       - "tests/test_cli_arguments.sh"
       - "tests/test_workflow_pins.sh"
+      - "tests/test_document_status.sh"
       - "debup-pkg/DEBIAN/**"
       - "debup-pkg/usr/local/bin/**"
       - ".github/workflows/apt-repo.yml"
@@ -123,6 +125,7 @@ jobs:
           bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
           bash -n tests/test_workflow_pins.sh
+          bash -n tests/test_document_status.sh
           bash -n debup-pkg/DEBIAN/postinst
           bash -n debup-pkg/DEBIAN/postrm
           bash -n debup-pkg/usr/local/bin/debup
@@ -160,6 +163,7 @@ jobs:
           shellcheck --severity=error tests/test_cli_function_scope.sh
           shellcheck --severity=error tests/test_cli_arguments.sh
           shellcheck --severity=error tests/test_workflow_pins.sh
+          shellcheck --severity=error tests/test_document_status.sh
           shellcheck --severity=error debup-pkg/DEBIAN/postinst
           shellcheck --severity=error debup-pkg/DEBIAN/postrm
           shellcheck --severity=error debup-pkg/usr/local/bin/debup
@@ -348,6 +352,7 @@ jobs:
           bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
           bash -n tests/test_workflow_pins.sh
+          bash -n tests/test_document_status.sh
           bash -n debup-pkg/DEBIAN/postinst
           bash -n debup-pkg/DEBIAN/postrm
           bash -n debup-pkg/usr/local/bin/debup
@@ -380,6 +385,7 @@ jobs:
           bash tests/test_cli_function_scope.sh
           bash tests/test_cli_arguments.sh
           bash tests/test_workflow_pins.sh
+          bash tests/test_document_status.sh
           cmp -s debup-pkg/usr/local/bin/debup debup-pkg/usr/local/bin/dbp
 
       - name: Build, install, and purge the DEB package
@@ -476,6 +482,7 @@ jobs:
               bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
           bash -n tests/test_workflow_pins.sh
+          bash -n tests/test_document_status.sh
               bash -n debup-pkg/DEBIAN/postinst
               bash -n debup-pkg/DEBIAN/postrm
               bash -n debup-pkg/usr/local/bin/debup
@@ -498,6 +505,7 @@ jobs:
               bash tests/test_cli_function_scope.sh
           bash tests/test_cli_arguments.sh
           bash tests/test_workflow_pins.sh
+          bash tests/test_document_status.sh
               cmp -s debup-pkg/usr/local/bin/debup debup-pkg/usr/local/bin/dbp
 
               work_dir="$(mktemp -d)"

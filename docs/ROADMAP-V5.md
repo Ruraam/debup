@@ -1,5 +1,7 @@
 # Debup 5.0 roadmap
 
+> **Document status: historical** (record kept for the audit trail) — see [Document status](DOCUMENT-STATUS.md). It does not describe current behaviour.
+
 Development happens on `feat/debup-5.0`; `main` stays the published
 4.x line until 5.0 is released. DebAI-Launcher integration develops
 in parallel on its own branch and may merge ahead of the 5.0 release

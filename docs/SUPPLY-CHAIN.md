@@ -1,5 +1,7 @@
 # Supply chain
 
+> **Document status: current** (debup 5.0.0, commit `49e465e`) — see [Document status](DOCUMENT-STATUS.md).
+
 ## Catalog synchronization
 
 `curated_db.txt` is refreshed from deb-get by

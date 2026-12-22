@@ -1,5 +1,7 @@
 # Debup 5.0 experimental validation (on-device procedure)
 
+> **Document status: historical** (record kept for the audit trail) — see [Document status](DOCUMENT-STATUS.md). It does not describe current behaviour.
+
 For the maintainer's S24+ (Debian 13 arm64 under PRoot) and any
 Debian/Ubuntu machine. Nothing here publishes to the stable APT
 repository: the experimental `.deb` is sideloaded with dpkg.
