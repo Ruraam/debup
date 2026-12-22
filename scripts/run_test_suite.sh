@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Run every tests/test_*.sh suite with umask 022 and a hard timeout.
+# Run every tests/test_*.sh suite with a hard timeout. Each suite declares
+# its own umask, so the runner also works under a restrictive parent umask.
 # Usage: run_test_suite.sh [tests-directory]
 # Set TEST_SUMMARY_FILE to also write the counters (and the per-suite lines).
 # Exits non-zero as soon as a suite failed; there is no bypass flag.
@@ -8,7 +9,6 @@
 
 set -Eeuo pipefail
 IFS=$'\n\t'
-umask 022
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 TESTS_DIR="${1:-${SCRIPT_DIR}/../tests}"

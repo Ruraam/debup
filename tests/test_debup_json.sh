@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 IFS=$'\n\t'
-umask 022
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TEST_DIR="$(mktemp -d)"
@@ -24,6 +23,7 @@ make_fixture_deb() {
     local name="$1" version="$2"
     local src="$TEST_DIR/fixsrc-$name"
     mkdir -p "$src/DEBIAN" "$src/usr/share/doc/$name"
+    chmod 0755 "$src/DEBIAN"
     cat > "$src/DEBIAN/control" <<EOF
 Package: $name
 Version: $version
@@ -31,6 +31,7 @@ Architecture: all
 Maintainer: Fixture <test@example.invalid>
 Description: fixture package $name
 EOF
+    chmod 0644 "$src/DEBIAN/control"
     printf '#!/bin/sh\necho fixture-%s\n' "$name" > "$src/DEBIAN/postinst"
     chmod 0755 "$src/DEBIAN/postinst"
     printf 'data\n' > "$src/usr/share/doc/$name/data.txt"
@@ -1585,6 +1586,46 @@ jq_assert '.applied == true and .history_recorded == false and .complete == fals
 grep -q -- '--no-remove install' "$TEST_DIR/apt.log" || fail "history failure rolled the transaction back"
 HISTORY_OVERRIDE=""
 reset_dpkg_state
+
+# --- plan lifecycle: expiry and double apply -------------------------------------------
+reset_dpkg_state
+run_json --json install fastfetch-cli/fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "expiring plan creation exit code $JSON_RC"
+expired_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+[[ -f "$TEST_DIR/plans/$expired_id.json" ]] || fail "plan file was not created"
+touch -d '2 days ago' "$TEST_DIR/plans/$expired_id.json"
+run_json --json install --apply "$expired_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "expired plan apply exit code $JSON_RC"
+jq_assert '.errors[0].code == "plan_expired"' "expired plan envelope"
+[[ ! -e "$TEST_DIR/plans/$expired_id.json" && ! -e "$TEST_DIR/plans/$expired_id.deb" ]] ||
+    fail "expired plan was not pruned"
+
+reset_dpkg_state
+run_json --json install fastfetch-cli/fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "double-apply plan creation exit code $JSON_RC"
+double_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json install --apply "$double_id"
+[[ "$JSON_RC" -eq 0 ]] || fail "first apply exit code $JSON_RC"
+run_json --json install --apply "$double_id"
+[[ "$JSON_RC" -eq 1 ]] || fail "double apply exit code $JSON_RC"
+jq_assert '.errors[0].code == "plan_not_found"' "double apply envelope"
+
+# --- text mode: APT install, failure then resume ---------------------------------------
+reset_dpkg_state
+run_text /dev/null install hyfetch -y
+[[ "$TEXT_RC" -eq 0 ]] || fail "text APT install exit code $TEXT_RC"
+grep -qE 'apt-get .*install.*hyfetch' "$TEST_DIR/apt.log" ||
+    { tail -n 20 "$TEST_DIR/apt.log" >&2 || true; fail "text APT install did not reach apt-get"; }
+
+printf 'termscp|veeso/termscp\n' > "$TEST_DIR/etc/debup/sources.list"
+reset_dpkg_state
+FAKE_403_REPO="veeso/termscp"
+run_text /dev/null upgrade -y
+[[ "$TEXT_RC" -eq 1 ]] || fail "interrupted text upgrade exit code $TEXT_RC"
+FAKE_403_REPO=""
+run_text /dev/null upgrade -y
+[[ "$TEXT_RC" -eq 0 ]] || fail "resumed text upgrade exit code $TEXT_RC"
+grep -q 'termscp' "$TEST_DIR/apt.log" || fail "resumed text upgrade did not install termscp"
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"

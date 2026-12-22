@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 IFS=$'\n\t'
-umask 022
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TEST_DIR="$(mktemp -d)"
@@ -35,6 +34,7 @@ make_deb() {
     local name="$1" version="$2" destination="$3"
     local src="${TEST_DIR}/build/${name}-${version}"
     mkdir -p "${src}/DEBIAN" "${src}/usr/share/doc/${name}"
+    chmod 0755 "${src}/DEBIAN"
     cat > "${src}/DEBIAN/control" <<EOF
 Package: ${name}
 Version: ${version}
@@ -42,6 +42,7 @@ Architecture: all
 Maintainer: Test <test@example.invalid>
 Description: fixture ${name} ${version}
 EOF
+    chmod 0644 "${src}/DEBIAN/control"
     printf 'fixture\n' > "${src}/usr/share/doc/${name}/data.txt"
     dpkg-deb --build "$src" "${destination}/${name}_${version}_all.deb" >/dev/null
 }
