@@ -6,6 +6,9 @@ umask 022
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TEST_DIR="$(mktemp -d)"
 trap 'rm -rf -- "$TEST_DIR"' EXIT
+CONTRACT_DIR="${TEST_DIR}/contract"
+mkdir -p "$CONTRACT_DIR"
+: > "${CONTRACT_DIR}/envelopes.ndjson"
 mkdir -p "$TEST_DIR/fakebin" "$TEST_DIR/home" "$TEST_DIR/tree/usr/local/bin" "$TEST_DIR/etc/debup"
 
 # Run the production dbp from a copied tree with the configuration dir
@@ -409,6 +412,9 @@ run_cli() {
 run_json() {
     run_cli /dev/null "$@"
     JSON_RC=$CLI_RC
+    if [[ -s "$OUT_FILE" ]]; then
+        tail -n 1 "$OUT_FILE" | jq -c . >> "${CONTRACT_DIR}/envelopes.ndjson" 2>/dev/null || true
+    fi
 }
 
 run_text() {
@@ -429,6 +435,38 @@ fail() {
 
 jq_assert() {
     jq -e "$1" "$OUT_FILE" >/dev/null 2>&1 || fail "$2"
+}
+
+assert_json_contract() {
+    local contract="${ROOT_DIR}/docs/json-contract.json"
+    local captures="${CONTRACT_DIR}/envelopes.ndjson"
+    [[ -r "$contract" ]] || fail "JSON contract is missing"
+    [[ -s "$captures" ]] || fail "no JSON envelope was captured"
+
+    local actual_groups="" expected_groups=""
+    actual_groups="$(jq -s -c '
+        map(. + {contract_command: (if .error == "json_not_supported" then "unsupported" else .command end)})
+        | group_by(.contract_command)
+        | map({command: .[0].contract_command, fields: (map(keys[] | select(. != "contract_command")) | unique)})
+        | sort_by(.command)
+    ' "$captures")"
+    expected_groups="$(jq -c '[.envelopes | to_entries[] | {command: .key, fields: (.value.fields | sort)}] | sort_by(.command)' "$contract")"
+    [[ "$actual_groups" == "$expected_groups" ]] || {
+        printf 'actual:   %s\n' "$actual_groups" >&2
+        printf 'expected: %s\n' "$expected_groups" >&2
+        fail "JSON envelope fields differ from the documented contract"
+    }
+
+    local path="" fields="" actual_fields="" expected_fields=""
+    while IFS=$'\t' read -r path fields; do
+        [[ -n "$path" ]] || continue
+        actual_fields="$(jq -r "try (${path}) catch empty | objects | keys_unsorted[]" "$captures" | sort -u | paste -sd, -)"
+        expected_fields="$(printf '%s' "$fields" | tr ',' '\n' | sort -u | paste -sd, -)"
+        [[ "$actual_fields" == "$expected_fields" ]] || {
+            printf 'path:     %s\nactual:   %s\nexpected: %s\n' "$path" "$actual_fields" "$expected_fields" >&2
+            fail "nested JSON fields differ from the documented contract"
+        }
+    done < <(jq -r '.nested | to_entries[] | [.key, (.value | join(","))] | @tsv' "$contract")
 }
 
 count_lines() {
@@ -1557,5 +1595,7 @@ if grep -Fq 'SECRET_TEST_TOKEN_VALUE' "$OUT_FILE" "$ERR_FILE"; then
 fi
 GITHUB_TOKEN=""
 export GITHUB_TOKEN
+
+assert_json_contract
 
 printf 'PASS: JSON search/info/list/updates/stats envelopes, source filters, fork skipping, failure semantics, and token non-exposure\n'
