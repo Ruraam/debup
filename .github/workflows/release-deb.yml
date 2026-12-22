@@ -18,6 +18,21 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name }}
 
+      - name: Install test dependencies
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y jq curl dpkg-dev reprepro
+
+      - name: Run the full test suite
+        shell: bash
+        env:
+          TEST_SUMMARY_FILE: ${{ runner.temp }}/test-summary.txt
+        run: |
+          set -Eeuo pipefail
+          bash scripts/run_test_suite.sh
+
       - name: Extract and validate version
         id: version
         shell: bash
@@ -124,6 +139,8 @@ jobs:
           set -Eeuo pipefail
           sha256sum debup_*.deb installer.sh > SHA256SUMS
           sha256sum installer.sh > installer.sh.sha256
+          sha256sum --check SHA256SUMS
+          sha256sum --check installer.sh.sha256
           cat SHA256SUMS installer.sh.sha256
 
       - name: Publish DEB to GitHub Release
@@ -135,6 +152,24 @@ jobs:
             SHA256SUMS
             installer.sh
             installer.sh.sha256
+
+      - name: Append the test report to the release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -Eeuo pipefail
+          gh release view "$TAG" --json body --jq '.body' > notes.md
+          # Keep re-runs idempotent: drop a previous report before appending.
+          awk '/^## Test summary$/ { exit } { print }' notes.md > notes-clean.md
+          {
+            printf '\n## Test summary\n\n```\n'
+            cat "$RUNNER_TEMP/test-summary.txt"
+            printf '```\n\n'
+            printf 'SHA-256 checksums prove integrity only; authenticity comes from the release signature and the pinned GPG key.\n'
+          } >> notes-clean.md
+          gh release edit "$TAG" --notes-file notes-clean.md
 
   publish-apt-repo:
     name: Publish APT repository

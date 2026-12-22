@@ -93,5 +93,19 @@ authenticity of the APT repository comes from the pinned GPG
 fingerprint, and release signatures are the authenticity layer for the
 installer itself. Never present a checksum as a signature.
 
+## Releases
+
+`release-deb.yml` runs `scripts/run_test_suite.sh` on the release tag
+before building anything. A failing suite fails the job, so the package
+is never built or published; there is no bypass flag or
+`continue-on-error`.
+
+Published assets carry `SHA256SUMS` (the `.deb` and `installer.sh`) and
+`installer.sh.sha256`, and the workflow verifies both manifests before
+uploading. The test counters of the published head are appended to the
+release notes, together with the reminder that SHA-256 is integrity
+while the release signature and pinned GPG key provide authenticity.
+
+
 
 
