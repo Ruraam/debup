@@ -4,34 +4,101 @@ on:
   schedule:
     - cron: '0 4 * * 1'
   workflow_dispatch:
-  
+
 permissions:
   contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: catalog-sync
+  cancel-in-progress: false
+
+env:
+  SYNC_BRANCH: catalog/sync
 
 jobs:
-  build-catalog:
+  sync-catalog:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare the previous catalog for the summary
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/catalog-before"
+          cp -a curated_db.txt curated_arch.txt curated_desc.txt "$RUNNER_TEMP/catalog-before/"
 
       - name: Run sync script
         run: |
+          set -Eeuo pipefail
           chmod +x scripts/sync_catalog.sh
           ./scripts/sync_catalog.sh
           install -m 0644 curated_db.txt debup-pkg/usr/local/share/debup/curated_db.txt
           install -m 0644 curated_arch.txt debup-pkg/usr/local/share/debup/curated_arch.txt
           install -m 0644 curated_desc.txt debup-pkg/usr/local/share/debup/curated_desc.txt
 
-      - name: Commit and push catalog
+      - name: Build the catalog pull request branch
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -Eeuo pipefail
           git config --local user.name "github-actions[bot]"
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git add curated_db.txt curated_arch.txt curated_desc.txt debup-pkg/usr/local/share/debup/curated_db.txt debup-pkg/usr/local/share/debup/curated_arch.txt debup-pkg/usr/local/share/debup/curated_desc.txt
-          if git diff --staged --quiet; then
-            echo "[-] Aucun changement détecté."
-          else
-            git commit -m "chore(catalog):sync deb-get catalog [skip ci]"
-            git push
-            echo "[+] Catalogue mis à jour et poussé avec succès."
+
+          catalog_files=(curated_db.txt curated_arch.txt curated_desc.txt
+            debup-pkg/usr/local/share/debup/curated_db.txt
+            debup-pkg/usr/local/share/debup/curated_arch.txt
+            debup-pkg/usr/local/share/debup/curated_desc.txt)
+          if git diff --quiet -- "${catalog_files[@]}"; then
+            echo "No catalog change detected."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          bash scripts/summarize_catalog_diff.sh \
+            "$RUNNER_TEMP/catalog-before/curated_db.txt" curated_db.txt \
+            "$RUNNER_TEMP/catalog-before/curated_arch.txt" curated_arch.txt \
+            "$RUNNER_TEMP/catalog-before/curated_desc.txt" curated_desc.txt \
+            > "$RUNNER_TEMP/catalog-summary.md"
+
+          git checkout -B "$SYNC_BRANCH"
+          git add "${catalog_files[@]}"
+          git commit -m "chore(catalog): sync deb-get catalog"
+          git fetch origin "$SYNC_BRANCH" 2>/dev/null || true
+          git push --force-with-lease origin "$SYNC_BRANCH"
+
+          {
+            printf 'Automated deb-get catalog refresh from `%s`.\n\n' "$GITHUB_SHA"
+            cat "$RUNNER_TEMP/catalog-summary.md"
+            printf '\nNo automatic merge: identity changes require explicit human review before merging.\n'
+          } > "$RUNNER_TEMP/catalog-pr-body.md"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the catalog pull request
+        if: steps.prepare.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          existing="$(gh pr list --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$existing" ]]; then
+            gh pr edit "$existing" --body-file "$RUNNER_TEMP/catalog-pr-body.md"
+          else
+            gh pr create \
+              --base main \
+              --head "$SYNC_BRANCH" \
+              --title "chore(catalog): sync deb-get catalog" \
+              --body-file "$RUNNER_TEMP/catalog-pr-body.md"
+          fi
+          # Pull requests created with GITHUB_TOKEN do not trigger workflows,
+          # so dispatch the validation workflow explicitly on the sync branch.
+          gh workflow run installer-validation.yml --ref "$SYNC_BRANCH"
