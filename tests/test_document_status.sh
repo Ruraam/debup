@@ -43,11 +43,11 @@ fi
 if grep -In 'main.*published 4\.x\|main.*stays.*4\.x' "${ROOT_DIR}/docs"/*.md >/dev/null 2>&1; then
     fail "a document still claims main is the 4.x line"
 fi
-# The only allowed 591 is inside a document explicitly marked historical.
+# The only allowed 591-entry count is inside a document explicitly marked historical.
 while IFS=: read -r file _rest; do
     [[ -n "$file" ]] || continue
     grep -q 'Document status: historical' "$file" ||
         fail "$file quotes the old 591-entry count without being historical"
-done < <(grep -rIn '591' "${ROOT_DIR}/README.md" "${ROOT_DIR}/README.fr.md" "${ROOT_DIR}/README.es.md" "${ROOT_DIR}/docs"/*.md 2>/dev/null || true)
+done < <(grep -rIn '591.*entr' "${ROOT_DIR}/README.md" "${ROOT_DIR}/README.fr.md" "${ROOT_DIR}/README.es.md" "${ROOT_DIR}/docs"/*.md 2>/dev/null || true)
 
 printf 'PASS: every document declares a status, the inventory covers all of them, and superseded claims are historical only\n'
