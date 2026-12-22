@@ -13,6 +13,7 @@ on:
       - "tests/test_debup_json.sh"
       - "tests/test_package_validation.sh"
       - "tests/test_api_cache.sh"
+      - "tests/test_history.sh"
       - "curated_db.txt"
       - "debup-pkg/usr/local/share/debup/**"
       - ".github/workflows/sync-catalog.yml"
@@ -33,6 +34,7 @@ on:
       - "tests/test_debup_json.sh"
       - "tests/test_package_validation.sh"
       - "tests/test_api_cache.sh"
+      - "tests/test_history.sh"
       - "curated_db.txt"
       - "debup-pkg/usr/local/share/debup/**"
       - ".github/workflows/sync-catalog.yml"
@@ -70,6 +72,8 @@ jobs:
           bash -n tests/test_debup_json.sh
           bash -n tests/test_package_validation.sh
           bash -n tests/test_api_cache.sh
+          bash -n tests/test_history.sh
+          bash -n debup-pkg/usr/local/share/debup/history_append.sh
           bash -n debup-pkg/usr/local/share/debup/api_cache.sh
           bash -n debup-pkg/usr/local/share/debup/search.sh
           bash -n debup-pkg/usr/local/share/debup/package_validation.sh
@@ -93,6 +97,8 @@ jobs:
           shellcheck --severity=error tests/test_debup_json.sh
           shellcheck --severity=error tests/test_package_validation.sh
           shellcheck --severity=error tests/test_api_cache.sh
+          shellcheck --severity=error tests/test_history.sh
+          shellcheck --severity=error debup-pkg/usr/local/share/debup/history_append.sh
           shellcheck --severity=error debup-pkg/usr/local/share/debup/api_cache.sh
           shellcheck --severity=error debup-pkg/usr/local/share/debup/search.sh
           shellcheck --severity=error debup-pkg/usr/local/share/debup/json.sh
@@ -115,6 +121,9 @@ jobs:
 
       - name: Test GitHub API cache failure handling
         run: bash tests/test_api_cache.sh
+
+      - name: Test transaction history integrity
+        run: bash tests/test_history.sh
 
       - name: Test curated search catalog
         run: bash tests/test_search.sh
@@ -262,6 +271,8 @@ jobs:
           bash -n tests/test_debup_json.sh
           bash -n tests/test_package_validation.sh
           bash -n tests/test_api_cache.sh
+          bash -n tests/test_history.sh
+          bash -n debup-pkg/usr/local/share/debup/history_append.sh
           bash -n tests/test_package_scripts.sh
           bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
@@ -282,6 +293,7 @@ jobs:
           set -Eeuo pipefail
           bash tests/test_package_validation.sh
           bash tests/test_api_cache.sh
+          bash tests/test_history.sh
           bash tests/test_search.sh
           bash tests/test_debup_json.sh
           bash tests/test_sync_catalog.sh
@@ -365,6 +377,8 @@ jobs:
               bash -n installer.sh
               bash -n tests/test_package_validation.sh
               bash -n tests/test_api_cache.sh
+              bash -n tests/test_history.sh
+              bash -n debup-pkg/usr/local/share/debup/history_append.sh
               bash -n tests/test_search.sh
               bash -n tests/test_debup_json.sh
               bash -n tests/test_sync_catalog.sh
@@ -378,6 +392,7 @@ jobs:
 
               bash tests/test_package_validation.sh
               bash tests/test_api_cache.sh
+              bash tests/test_history.sh
               bash tests/test_search.sh
               bash tests/test_debup_json.sh
               bash tests/test_sync_catalog.sh

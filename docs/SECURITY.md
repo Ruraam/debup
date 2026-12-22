@@ -42,7 +42,9 @@ guides for operational detail):
   cache writes are atomic (temp file + rename) with 0700/0600
   permissions, configuration writes are atomic, and API failures are
   fail-closed — stale cached data is never substituted for a failed
-  request.
+  request. The transaction history and its id counter are 0600 in a
+  0700 directory, appended under a file lock with monotonic ids; a
+  symlink or foreign owner is refused.
 - **JSON mode**: stdout carries only the envelope; a command whose
   JSON form does not exist yet refuses to run (exit 2) instead of
   mixing text into a machine-readable stream.

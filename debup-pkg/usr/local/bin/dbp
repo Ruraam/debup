@@ -2592,6 +2592,19 @@ debup_tx_error_envelope() {
           errors: [{source: "debup", message: $message, code: $code}], complete: false}'
 }
 
+# A transaction that succeeded but whose history entry could not be written is
+# still reported as applied, but never as journaled: envelopes carry
+# history_recorded:false and a named history error.
+debup_history_error_fields() {
+    HISTORY_ERROR_JSON="null"
+    HISTORY_RECORDED=true
+    if [[ -n "${HISTORY_ANY_ERROR:-}" ]]; then
+        HISTORY_RECORDED=false
+        HISTORY_ERROR_JSON="$(jq -cn --arg message "$HISTORY_ANY_ERROR" \
+            '{source: "history", message: $message, code: "history_write_failed"}')"
+    fi
+}
+
 debup_tx_new_id() {
     local rand=""
     rand="$(head -c 16 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')"
@@ -3408,16 +3421,19 @@ debup_tx_install_json() {
         plan_package="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
         plan_from="$(jq -r '.version_from // empty' <<< "$TXN_PLAN_JSON")"
         plan_to="$(jq -r '.version_to // empty' <<< "$TXN_PLAN_JSON")"
+        debup_history_error_fields
         jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" \
             --arg package "$plan_package" --arg from "$plan_from" --arg to "$plan_to" \
             --arg repo_from "${TXN_REPO_FROM:-}" --arg repo_to "${TXN_REPO_TO:-}" \
             --argjson repo_updated "${TXN_REPO_CHANGED:-false}" \
+            --argjson history_recorded "$HISTORY_RECORDED" --argjson history_error "$HISTORY_ERROR_JSON" \
             '{schema: $schema, command: "install", action: "apply", applied: true, transaction_id: $transaction_id,
               package: $package, version_from: (if $from == "" then null else $from end),
               version_to: (if $to == "" then null else $to end),
               repo_from: (if $repo_from == "" then null else $repo_from end),
               repo_to: (if $repo_to == "" then null else $repo_to end),
-              repo_updated: $repo_updated, errors: [], complete: true}'
+              repo_updated: $repo_updated, history_recorded: $history_recorded, history_error: $history_error,
+              errors: (if $history_error == null then [] else [$history_error] end), complete: $history_recorded}'
         return 0
     fi
     if [[ -z "$target" ]]; then
@@ -3703,8 +3719,12 @@ debup_tx_remove_json() {
             return 1
         }
         plan_package="$(jq -r '.package' <<< "$TXN_PLAN_JSON")"
+        debup_history_error_fields
         jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" --arg package "$plan_package" \
-            '{schema: $schema, command: "remove", action: "apply", applied: true, transaction_id: $transaction_id, package: $package, errors: [], complete: true}'
+            --argjson history_recorded "$HISTORY_RECORDED" --argjson history_error "$HISTORY_ERROR_JSON" \
+            '{schema: $schema, command: "remove", action: "apply", applied: true, transaction_id: $transaction_id, package: $package,
+              history_recorded: $history_recorded, history_error: $history_error,
+              errors: (if $history_error == null then [] else [$history_error] end), complete: $history_recorded}'
         return 0
     fi
     if [[ -z "$target" ]]; then
@@ -3977,8 +3997,12 @@ debup_tx_upgrade_json() {
             debup_tx_error_envelope "upgrade" "apply" "${TXN_ERROR:-transaction apply failed}" "${TXN_ERROR_CODE:-internal}"
             return 1
         }
+        debup_history_error_fields
         jq -cn --argjson schema "$DEBUP_JSON_SCHEMA" --arg transaction_id "$apply_id" \
-            '{schema: $schema, command: "upgrade", action: "apply", applied: true, transaction_id: $transaction_id, errors: [], complete: true}'
+            --argjson history_recorded "$HISTORY_RECORDED" --argjson history_error "$HISTORY_ERROR_JSON" \
+            '{schema: $schema, command: "upgrade", action: "apply", applied: true, transaction_id: $transaction_id,
+              history_recorded: $history_recorded, history_error: $history_error,
+              errors: (if $history_error == null then [] else [$history_error] end), complete: $history_recorded}'
         return 0
     fi
     DEBUP_JSON_ERRORS_FILE="$(mktemp "${TEMP_DIR}/debup-tx-errors.XXXXXX")" || return 1

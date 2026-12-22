@@ -95,7 +95,14 @@ carries `repo_from`, `repo_to` and `repo_updated` when reinstalling a
 tracked package moves its tracking entry to another repository.
 Every applied or failed transaction appends one JSON-Lines entry to
 `/var/lib/debup/history.jsonl` (`id, time, action, package, repo,
-source, old_version, new_version, success, error`).
+source, old_version, new_version, success, error`). The journal and its
+id counter are 0600 in a 0700 directory; entries are appended atomically
+with strictly monotonic ids. `history` envelopes carry `corrupt_lines`
+and report corrupted lines in `errors` (`history_corrupt_lines`) with
+`complete:false`. A transaction whose history write failed is still
+reported as applied (`applied:true`) but carries `history_recorded:false`,
+a `history_write_failed` error and `complete:false`: success is never
+presented as journaled.
 
 `--dry-run` never applies: on `install|remove|upgrade --apply <id>` it
 only loads the plan to validate the id, emits the apply envelope with

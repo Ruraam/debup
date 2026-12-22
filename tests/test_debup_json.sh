@@ -389,7 +389,7 @@ run_cli() {
         APT_MARKER="$TEST_DIR/apt.log" \
         FIXTURE_FASTFETCH="$TEST_DIR/fastfetch.deb" FIXTURE_TERMSCP="$TEST_DIR/termscp.deb" FIXTURE_CHECKSUMS="$TEST_DIR/termscp-checksums.txt" \
         FIXTURE_VARIANT_X11="$TEST_DIR/variant-x11.deb" FIXTURE_VARIANT_WAYLAND="$TEST_DIR/variant-wayland.deb" \
-        DEBUP_HISTORY_FILE="$TEST_DIR/history.jsonl" DEBUP_PLAN_DIR="$TEST_DIR/plans" FAKE_DPKG_AUDIT_FAIL="${FAKE_DPKG_AUDIT_FAIL:-}" \
+        DEBUP_HISTORY_FILE="${HISTORY_OVERRIDE:-$TEST_DIR/history.jsonl}" DEBUP_PLAN_DIR="$TEST_DIR/plans" FAKE_DPKG_AUDIT_FAIL="${FAKE_DPKG_AUDIT_FAIL:-}" \
         FAKE_403_REPO="${FAKE_403_REPO:-}" GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
         FAKE_APT_PURGE_REMOVALS="${FAKE_APT_PURGE_REMOVALS:-}" APT_PURGED_LOG="${APT_PURGED_LOG:-}" \
         FAKE_APT_ORPHAN_MARKER="${FAKE_APT_ORPHAN_MARKER:-}" FAKE_APT_SIMULATE_FAIL="${FAKE_APT_SIMULATE_FAIL:-}" \
@@ -1441,6 +1441,20 @@ jq_assert '.errors[0].code == "postcondition_failed" and (.errors[0].message | c
 [[ -f "$TEST_DIR/plans/$post_remove_id.json" ]] || fail "failed remove postcondition deleted the plan"
 jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR/history.jsonl" | jq -e '.success == false and .error == "postcondition_failed"' >/dev/null || fail "remove postcondition failure was not journaled"
 FAKE_DPKG_REMOVED="$TEST_DIR/dpkg-removed"
+
+# --- a failed history write is visible, never presented as journaled ---------
+reset_dpkg_state
+mkdir -p "$TEST_DIR/history-not-a-file"
+HISTORY_OVERRIDE="$TEST_DIR/history-not-a-file"
+run_json --json install fastfetch-cli/fastfetch
+[[ "$JSON_RC" -eq 0 ]] || fail "history-failure install plan exit code $JSON_RC"
+history_fail_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
+run_json --json install --apply "$history_fail_plan"
+[[ "$JSON_RC" -eq 0 ]] || fail "history-failure apply exit code $JSON_RC"
+jq_assert '.applied == true and .history_recorded == false and .complete == false and .errors[0].code == "history_write_failed"' "history write failure envelope"
+grep -q -- '--no-remove install' "$TEST_DIR/apt.log" || fail "history failure rolled the transaction back"
+HISTORY_OVERRIDE=""
+reset_dpkg_state
 
 # --- token never leaks ---------------------------------------------------------------
 GITHUB_TOKEN="SECRET_TEST_TOKEN_VALUE"

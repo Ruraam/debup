@@ -18,13 +18,25 @@ goes through the same guarded paths.
 
 - **History log**: append-only JSON-lines at
   `/var/lib/debup/history.jsonl`, one object per Debup-initiated
-  transaction outcome: `{time, command, package, repo, source,
+  transaction outcome: `{id, time, command, package, repo, source,
   old_version, new_version, action, success, error}`. Written only
   after the transaction's final APT result is known; failed
   transactions are logged too. No sqlite dependency (keeps the
   Bash-only footprint); rotation is the administrator's `logrotate`
   concern. Inspiration: OMA's transaction history (see
   AUDIT-OMA.md), adapted to a flat log Debup's own paths can write.
+  The journal and its `.id` counter are 0600 inside a 0700 directory
+  (an existing broader mode is tightened; a symlink or foreign owner
+  is refused with a named cause). Appends are serialized with `flock`
+  on the journal itself, repair a missing final newline, and take their
+  id from `max(last valid id, persisted counter) + 1`, so ids stay
+  strictly monotonic even after trailing lines are deleted or
+  corrupted. The append never takes the Debup mutation lock again: it
+  is safe to call while that lock is already held. A failed write is
+  reported (text warning, `history_recorded:false` plus a
+  `history_write_failed` error in JSON) and never rolled back a
+  completed transaction. Corrupted lines are counted and reported by
+  `history` and `doctor`, never silently dropped.
 - **`dbp history [--json]`**: tail/read the log — text mode prints a
   compact table; JSON mode emits schema-1 `{entries:[...]}`.
 - **`dbp undo --dry-run`**: propose inverse operations for the last
