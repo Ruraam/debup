@@ -42,3 +42,36 @@ To update one:
 3. Run `bash tests/test_workflow_pins.sh` and the full validation suite.
 4. Never pin a moving tag such as `@v4` again.
 
+## APT repository
+
+`apt-repo.yml` only imports artifacts whose provenance is recorded while
+downloading a stable release of this repository: the published GitHub
+asset digest is checked, then written to a provenance manifest by
+`scripts/apt_provenance.sh record`. Before `reprepro includedeb`, the
+manifest is verified again and every `.deb` under the download root must
+be listed; a missing, mismatched or unlisted artifact is refused by name
+(`apt_provenance_missing`, `apt_provenance_mismatch`,
+`apt_provenance_unlisted`). A random `.deb` found in a directory is never
+signed.
+
+The repository metadata is generated with `ValidFor: 7d`
+(`scripts/apt_repo_distributions.sh`), so the Release file carries a
+bounded `Valid-Until` and a frozen mirror cannot be served forever.
+
+On the client, the installer writes
+`/etc/apt/preferences.d/debup.pref`:
+
+- every package from the Debup archive (`Pin: release o=debup`) is
+  bounded to priority 100, below Debian's default 500, so a same-name
+  Debian package is not shadowed;
+- the `debup` package itself is priority 990 so it keeps updating.
+
+The pinning is tested with a real APT resolution against two local
+repositories (`tests/test_apt_pinning.sh`), including an installed Debup
+package upgrade and a same-name Debian package that must win.
+
+A SHA-256 checksum proves integrity (the received file is the published
+one); it is not a cryptographic signature. Repository authenticity comes
+from the GPG key whose fingerprint is pinned by the installer.
+
+

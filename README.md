@@ -178,6 +178,7 @@ Global options are command-specific: `--dry-run` / `-d` previews supported opera
 ## 🔐 Security model
 
 - The APT installer pins the expected primary GPG fingerprint before trusting the repository key.
+- The Debup APT archive is pinned below Debian's priority (`Pin-Priority: 100`, `990` for `debup` itself) so a same-name Debian package is never shadowed; repository metadata carries a bounded `Valid-Until`.
 - GitHub Release downloads are checked against published SHA-256 checksums when supported.
 - A checksum proves consistency with the published checksum file; it does not independently authenticate the publisher.
 - Debian maintainer scripts may execute as root. Inspect unfamiliar packages with `dbp inspect`.

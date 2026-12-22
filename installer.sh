@@ -25,12 +25,14 @@ NC='\033[0m'
 _DEBUP_CLEANUP_TMPKEY=""
 _DEBUP_CLEANUP_TMPKEYRING=""
 _DEBUP_CLEANUP_TMPSOURCES=""
+_DEBUP_CLEANUP_TMPPREFS=""
 _DEBUP_CLEANUP_TEMPDIR=""
 
 _cleanup_all() {
     [ -n "${_DEBUP_CLEANUP_TMPKEY:-}" ] && rm -f -- "$_DEBUP_CLEANUP_TMPKEY"
     [ -n "${_DEBUP_CLEANUP_TMPKEYRING:-}" ] && $SUDO rm -f -- "$_DEBUP_CLEANUP_TMPKEYRING"
     [ -n "${_DEBUP_CLEANUP_TMPSOURCES:-}" ] && $SUDO rm -f -- "$_DEBUP_CLEANUP_TMPSOURCES"
+    [ -n "${_DEBUP_CLEANUP_TMPPREFS:-}" ] && $SUDO rm -f -- "$_DEBUP_CLEANUP_TMPPREFS"
     [ -n "${_DEBUP_CLEANUP_TEMPDIR:-}" ] && rm -rf -- "$_DEBUP_CLEANUP_TEMPDIR"
     return 0
 }
@@ -239,6 +241,25 @@ verify_sha256() {
         echo -e "   Computed: $actual" >&2
         exit 1
     fi
+}
+
+# ==========================================================
+# APT repository pinning
+# ==========================================================
+debup_apt_preferences_content() {
+    cat <<'EOF'
+# Debup official repository.
+# Keep the Debup archive below Debian's default priority (500) so a package
+# with the same name from Debian is never shadowed by this repository.
+Package: *
+Pin: release o=debup
+Pin-Priority: 100
+
+# Debup itself must keep receiving its own updates.
+Package: debup
+Pin: release o=debup
+Pin-Priority: 990
+EOF
 }
 
 # ==========================================================
@@ -514,6 +535,19 @@ case "$choice" in
         $SUDO chmod 644 "$TMP_SOURCES"
         $SUDO mv -f -- "$TMP_SOURCES" "$SOURCES_LIST"
         _DEBUP_CLEANUP_TMPSOURCES=""
+
+        echo -e "${CYAN}[*] Pinning the Debup repository below Debian priorities...${NC}"
+        PREFERENCES_FILE="/etc/apt/preferences.d/debup.pref"
+        $SUDO mkdir -p "$(dirname "$PREFERENCES_FILE")"
+        TMP_PREFS=$($SUDO mktemp "${PREFERENCES_FILE}.XXXXXX")
+        _DEBUP_CLEANUP_TMPPREFS="$TMP_PREFS"
+        if ! debup_apt_preferences_content | $SUDO tee "$TMP_PREFS" >/dev/null; then
+            echo -e "${RED}✖ Failed to write the APT preferences file.${NC}" >&2
+            exit 1
+        fi
+        $SUDO chmod 644 "$TMP_PREFS"
+        $SUDO mv -f -- "$TMP_PREFS" "$PREFERENCES_FILE"
+        _DEBUP_CLEANUP_TMPPREFS=""
 
         echo -e "${CYAN}[*] Refreshing package lists and installing debup...${NC}"
         $SUDO apt-get update -qq

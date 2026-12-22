@@ -186,6 +186,7 @@ Añade `--dry-run` o `-d` a los comandos compatibles para previsualizar acciones
 ## Seguridad y confianza
 
 - **Repositorio APT:** los paquetes se distribuyen mediante un repositorio firmado. El instalador fija la huella primaria GPG esperada antes de confiar en la clave.
+- El repositorio APT de Debup queda fijado por debajo de la prioridad de Debian (`Pin-Priority: 100`, `990` para `debup`) para no ocultar nunca un paquete Debian con el mismo nombre; los metadatos del repositorio llevan un `Valid-Until` acotado.
 - **GitHub Releases:** debup verifica checksums SHA-256 compatibles. Un checksum detecta diferencias respecto al archivo publicado, pero por sí solo no autentica al editor.
 - **Privilegios:** los scripts de mantenimiento Debian pueden ejecutarse como root. Inspecciona paquetes desconocidos con `dbp inspect`.
 - **Transacciones APT:** debup simula las operaciones relevantes y rechaza planes peligrosos (eliminaciones inesperadas, paquetes esenciales o protegidos); utiliza `--no-remove` cuando corresponde.
