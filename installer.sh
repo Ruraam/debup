@@ -8,7 +8,10 @@ set -euo pipefail
 
 EXPECTED_GPG_FINGERPRINT="0F43E2925658EB3CAC8BA4B6B3C2F87E36A62AE2"
 REPO_GPG_URL="https://ruraam.github.io/debup/debup.gpg"
-API_URL="https://api.github.com/repos/Ruraam/debup/releases/latest"
+# The installer always targets one immutable release. Bump this constant at
+# release time; never fall back to "latest" (main moves and has no checksum).
+PINNED_RELEASE_TAG="${DEBUP_PINNED_RELEASE_TAG:-v5.0.0}"
+API_URL="https://api.github.com/repos/Ruraam/debup/releases/tags/${PINNED_RELEASE_TAG}"
 
 BOLD='\033[1m'
 RED='\033[1;31m'
@@ -157,6 +160,7 @@ verify_gpg_fingerprint() {
 
     if [[ "$actual" == "$expected" ]]; then
         echo -e "${GREEN}✔ GPG fingerprint verified: ${actual}${NC}"
+        echo -e "${GRAY}  Authenticity comes from this pinned key; a checksum alone is only integrity.${NC}"
     else
         echo -e "${RED}✖ SECURITY ALERT: GPG key fingerprint mismatch!${NC}" >&2
         echo -e "   Expected: $expected" >&2
@@ -235,6 +239,7 @@ verify_sha256() {
 
     if [[ "$actual" == "$expected" ]]; then
         echo -e "${GREEN}✔ SHA-256 hash verified: ${actual}${NC}"
+        echo -e "${GRAY}  This proves integrity (the file matches the published checksum), not publisher authenticity.${NC}"
     else
         echo -e "${RED}✖ SECURITY ERROR: SHA-256 hash mismatch! Aborting installation.${NC}" >&2
         echo -e "   Expected: $expected" >&2
@@ -551,7 +556,15 @@ case "$choice" in
 
         echo -e "${CYAN}[*] Refreshing package lists and installing debup...${NC}"
         $SUDO apt-get update -qq
-        $SUDO apt-get install -y debup
+        PINNED_DEB_VERSION="${PINNED_RELEASE_TAG#v}"
+        if ! dpkg --validate-version "$PINNED_DEB_VERSION" >/dev/null 2>&1; then
+            echo -e "${RED}✖ Pinned release tag '${PINNED_RELEASE_TAG}' is not a valid Debian version.${NC}" >&2
+            exit 1
+        fi
+        if ! $SUDO apt-get install -y "debup=${PINNED_DEB_VERSION}"; then
+            echo -e "${RED}✖ Could not install the pinned debup release ${PINNED_DEB_VERSION} from the APT repository.${NC}" >&2
+            exit 1
+        fi
 
         if ! command -v dbp >/dev/null 2>&1 && ! command -v debup >/dev/null 2>&1; then
             echo -e "${RED}✖ Installation completed but 'dbp'/'debup' not found in PATH.${NC}" >&2
@@ -576,8 +589,12 @@ case "$choice" in
             $SUDO apt-get update -qq && $SUDO apt-get install -y -qq jq >/dev/null
         fi
 
-        RELEASE_JSON=$(curl --proto '=https' --proto-redir '=https' -sSL --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 \
-            -H "User-Agent: debup-installer" "$API_URL")
+        RELEASE_JSON=""
+        if ! RELEASE_JSON=$(curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 1 \
+            -H "User-Agent: debup-installer" "$API_URL"); then
+            echo -e "${RED}Error: Unable to fetch pinned release information from GitHub API (${PINNED_RELEASE_TAG}).${NC}" >&2
+            exit 1
+        fi
 
         LATEST_TAG=$(echo "$RELEASE_JSON" | jq -r '.tag_name // empty' 2>/dev/null)
 
@@ -585,8 +602,12 @@ case "$choice" in
             echo -e "${RED}Error: Unable to fetch release information from GitHub API.${NC}" >&2
             exit 1
         fi
+        if [[ "$LATEST_TAG" != "$PINNED_RELEASE_TAG" ]]; then
+            echo -e "${RED}✖ GitHub returned release '${LATEST_TAG}' for the pinned '${PINNED_RELEASE_TAG}' request; refusing.${NC}" >&2
+            exit 1
+        fi
 
-        echo -e "Latest detected release: ${GREEN}${LATEST_TAG}${NC}"
+        echo -e "Pinned release: ${GREEN}${LATEST_TAG}${NC}"
 
         if ! ARCH=$(dpkg --print-architecture 2>/dev/null) || [[ -z "$ARCH" ]]; then
             echo -e "${RED}✖ Unable to determine the system architecture with dpkg.${NC}" >&2
@@ -724,8 +745,8 @@ case "$choice" in
                 fi
             fi
         else
-            echo -e "${BLUE}[*] Cloning repository to ${BUILD_DIR}...${NC}"
-            if ! git clone --depth 1 https://github.com/Ruraam/debup.git "$BUILD_DIR/src"; then
+            echo -e "${BLUE}[*] Cloning repository at pinned release ${PINNED_RELEASE_TAG} to ${BUILD_DIR}...${NC}"
+            if ! git clone --branch "$PINNED_RELEASE_TAG" --depth 1 https://github.com/Ruraam/debup.git "$BUILD_DIR/src"; then
                 echo -e "${RED}✖ git clone failed.${NC}" >&2
                 exit 1
             fi

@@ -118,11 +118,13 @@ jobs:
 
           echo "DEB package validation successful."
 
-      - name: Generate SHA256 checksum
+      - name: Generate SHA256 checksums
         shell: bash
         run: |
-          sha256sum debup_*.deb > SHA256SUMS
-          cat SHA256SUMS
+          set -Eeuo pipefail
+          sha256sum debup_*.deb installer.sh > SHA256SUMS
+          sha256sum installer.sh > installer.sh.sha256
+          cat SHA256SUMS installer.sh.sha256
 
       - name: Publish DEB to GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
@@ -131,6 +133,8 @@ jobs:
           files: |
             debup_*.deb
             SHA256SUMS
+            installer.sh
+            installer.sh.sha256
 
   publish-apt-repo:
     name: Publish APT repository

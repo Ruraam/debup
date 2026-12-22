@@ -74,4 +74,24 @@ A SHA-256 checksum proves integrity (the received file is the published
 one); it is not a cryptographic signature. Repository authenticity comes
 from the GPG key whose fingerprint is pinned by the installer.
 
+## Installer
+
+The installer is distributed from an immutable release tag
+(`PINNED_RELEASE_TAG`), never from `main`, and every download it makes is
+pinned to that release:
+
+- the GitHub API URL is `releases/tags/<pinned>`, and a response with a
+  different tag is refused;
+- the `.deb` is verified against the release SHA-256 manifest before
+  installation;
+- the APT path installs the exact pinned version;
+- the source path clones the pinned tag.
+
+The README shows how to download the installer from that tag and verify
+its SHA-256 before running it. A checksum only proves integrity: the
+authenticity of the APT repository comes from the pinned GPG
+fingerprint, and release signatures are the authenticity layer for the
+installer itself. Never present a checksum as a signature.
+
+
 

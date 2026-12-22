@@ -17,6 +17,7 @@ on:
       - "tests/test_apt_provenance.sh"
       - "tests/test_apt_repo_metadata.sh"
       - "tests/test_apt_pinning.sh"
+      - "tests/test_installer_verified.sh"
       - "tests/test_search.sh"
       - "tests/test_debup_json.sh"
       - "tests/test_package_validation.sh"
@@ -50,6 +51,7 @@ on:
       - "tests/test_apt_provenance.sh"
       - "tests/test_apt_repo_metadata.sh"
       - "tests/test_apt_pinning.sh"
+      - "tests/test_installer_verified.sh"
       - "tests/test_search.sh"
       - "tests/test_debup_json.sh"
       - "tests/test_package_validation.sh"
@@ -99,6 +101,7 @@ jobs:
           bash -n tests/test_apt_provenance.sh
           bash -n tests/test_apt_repo_metadata.sh
           bash -n tests/test_apt_pinning.sh
+          bash -n tests/test_installer_verified.sh
           bash -n tests/test_search.sh
           bash -n tests/test_debup_json.sh
           bash -n tests/test_package_validation.sh
@@ -133,6 +136,7 @@ jobs:
           shellcheck --severity=error tests/test_apt_provenance.sh
           shellcheck --severity=error tests/test_apt_repo_metadata.sh
           shellcheck --severity=error tests/test_apt_pinning.sh
+          shellcheck --severity=error tests/test_installer_verified.sh
           shellcheck --severity=error tests/test_search.sh
           shellcheck --severity=error tests/test_debup_json.sh
           shellcheck --severity=error tests/test_package_validation.sh
@@ -324,6 +328,7 @@ jobs:
           bash -n tests/test_apt_provenance.sh
           bash -n tests/test_apt_repo_metadata.sh
           bash -n tests/test_apt_pinning.sh
+          bash -n tests/test_installer_verified.sh
           bash -n tests/test_search.sh
           bash -n tests/test_debup_json.sh
           bash -n tests/test_package_validation.sh
@@ -361,6 +366,7 @@ jobs:
           bash tests/test_apt_provenance.sh
           bash tests/test_apt_repo_metadata.sh
           bash tests/test_apt_pinning.sh
+          bash tests/test_installer_verified.sh
           bash tests/test_package_scripts.sh
           bash tests/test_cli_function_scope.sh
           bash tests/test_cli_arguments.sh
@@ -454,6 +460,7 @@ jobs:
               bash -n tests/test_apt_provenance.sh
               bash -n tests/test_apt_repo_metadata.sh
               bash -n tests/test_apt_pinning.sh
+              bash -n tests/test_installer_verified.sh
               bash -n tests/test_package_scripts.sh
               bash -n tests/test_cli_function_scope.sh
           bash -n tests/test_cli_arguments.sh
@@ -474,6 +481,7 @@ jobs:
               bash tests/test_apt_provenance.sh
               bash tests/test_apt_repo_metadata.sh
               bash tests/test_apt_pinning.sh
+              bash tests/test_installer_verified.sh
               bash tests/test_package_scripts.sh
               bash tests/test_cli_function_scope.sh
           bash tests/test_cli_arguments.sh

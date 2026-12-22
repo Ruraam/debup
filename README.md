@@ -72,17 +72,24 @@ Debian's package ecosystem is dependable. GitHub Releases host thousands of upst
 
 **Interactive installer (recommended):**
 
+The installer must come from an immutable release tag, never from the moving `main` branch. Download it, verify its published SHA-256 **before** running it, and inspect it:
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ruraam/debup/main/installer.sh | bash
+TAG=<release-tag>                 # for example v5.0.0
+EXPECTED_SHA256=<published-sha256> # from the release notes / installer.sh.sha256
+curl -fsSLO "https://raw.githubusercontent.com/Ruraam/debup/${TAG}/installer.sh"
+printf '%s  installer.sh\n' "$EXPECTED_SHA256" | sha256sum -c -
+less installer.sh
+bash installer.sh
 ```
 
 **Non-interactive installer:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Ruraam/debup/main/installer.sh | bash -s -- --yes
+bash installer.sh --yes
 ```
 
-The installer presents the available methods and validates the APT repository key fingerprint and release-package checksums. Review the installer and its trust prompts before running it.
+The installer targets the same pinned release, refuses a release whose tag does not match, and verifies the `.deb` SHA-256 checksum before installing it. It also pins the APT repository key fingerprint `0F43E2925658EB3CAC8BA4B6B3C2F87E36A62AE2` before trusting the repository. A SHA-256 checksum proves **integrity** (the received file is the published one); it is not a signature and does not by itself prove **authenticity** — that comes from the pinned GPG fingerprint or the signed APT repository. Review the installer and its trust prompts before running it.
 
 **Alternative installation via deb-get:**
 
