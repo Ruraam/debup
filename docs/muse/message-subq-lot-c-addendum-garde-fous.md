@@ -1,0 +1,11 @@
+Addendum 2 au lot C Debup, garde-fous complémentaires, strictement dans le périmètre du lot. Ils précisent les acceptations existantes, ils n'ajoutent aucun sujet.
+
+C1/C2 — Chaîne d'identité complète : la correspondance catalogue -> variante -> asset -> architecture -> identité Debian réelle (Package:) est vérifiée de bout en bout avant installation. Toute ambiguïté à un maillon (plusieurs assets candidats pour la variante et l'architecture demandées, identité réelle différente de l'expected_package) est un refus nommé, jamais une sélection arbitraire du premier candidat. Acceptation : fixture avec deux assets compatibles indiscernables pour la même variante et architecture refusée nommément aux deux interfaces.
+
+C3 — Identifiants monotones et verrou non imbriqué : les id d'historique restent strictement monotones malgré lignes corrompues ou lignes supprimées en fin de fichier ; un id déjà émis n'est jamais réémis (compteur persistant ou mécanisme équivalent, documenté). L'écriture de l'historique, appelée depuis des commandes qui tiennent déjà le verrou de mutation B2-2, ne doit jamais tenter de le réacquérir : aucun interblocage possible, prouvé par un test d'écriture d'historique sous verrou déjà tenu.
+
+C5 — Aucune fuite du token : le token n'apparaît ni dans l'argv, ni dans les traces Bash (set -x et équivalents), ni dans les messages d'erreur, ni dans les logs et l'historique. Les redirections HTTP ne transmettent pas l'en-tête d'autorisation à un domaine autre que l'API GitHub ; le comportement de curl sur redirection inter-domaine est vérifié par test mocké, pas supposé. Acceptation : journal complet d'une commande authentifiée (arguments, stderr, logs) sans occurrence du token.
+
+Contrat JSON : compatibilité préservée avec DebAI-Launcher, consommateur réel de l'API JSON schéma 1. Tout nouveau champ est additif, tout nouveau code d'erreur est documenté dans le contrat, aucun champ existant ne change de nom, de type ou de sémantique sans le signaler explicitement dans ton rapport comme rupture à valider par Rom avant fusion.
+
+Tests : aucun test existant n'est affaibli, supprimé ou rendu plus permissif pour obtenir une CI verte. Si un test existant contredit le nouveau comportement exigé par le lot, le test est mis à jour pour asserter le nouveau comportement avec la même force, et le changement est listé dans ton rapport.
