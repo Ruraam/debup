@@ -1,0 +1,1581 @@
+#!/usr/bin/env zyq
+# debup - Hybrid package manager (APT + GitHub Releases)
+# Zyq rewrite of https://github.com/Uraam/debup
+#
+# Copyright (C) 2026 Ruraam
+# License: GPL-3.0-or-later
+#
+# This is a Zyq port of debup 5.0.0. It preserves the core CLI and
+# workflow (search, info, install, remove, list, update/upgrade, pin,
+# unpin, stats, doctor, history, token, clean, JSON mode) while using
+# Zyq's stdlib and `run()` to orchestrate system tools (apt, dpkg, curl,
+# sha256sum, gpg).
+
+VERSION = "5.0.0-zyq"
+SCHEMA = 1
+
+# --- paths / config ----------------------------------------------------------
+HOME = env("HOME") ?? "/root"
+CONF_DIR = "/etc/debup"
+SOURCES_FILE = "{CONF_DIR}/sources.list"
+HISTORY_FILE = "/var/lib/debup/history.jsonl"
+PLAN_DIR = "/var/lib/debup/plans"
+CACHE_DIR = "{HOME}/.cache/debup/api"
+LOCK_DIR = "/run/lock/debup.lockdir"
+LOCK_FILE = "/run/lock/debup.lock"
+LOCK_STATE = {"held": false}
+
+# --- colors ------------------------------------------------------------------
+BOLD    = "[1m"
+RED     = "[0;31m"
+GREEN   = "[0;32m"
+YELLOW  = "[1;33m"
+BLUE    = "[0;34m"
+CYAN    = "[0;36m"
+GRAY    = "[0;90m"
+MAGENTA = "[0;35m"
+NC      = "[0m"
+
+no_color() = {
+    nc = env("NO_COLOR") ?? ""
+    term = env("TERM") ?? ""
+    (nc != "") or (term == "dumb")
+}
+
+C_BOLD = if no_color() { "" } else { BOLD }
+C_RED = if no_color() { "" } else { RED }
+C_GREEN = if no_color() { "" } else { GREEN }
+C_YELLOW = if no_color() { "" } else { YELLOW }
+C_BLUE = if no_color() { "" } else { BLUE }
+C_CYAN = if no_color() { "" } else { CYAN }
+C_GRAY = if no_color() { "" } else { GRAY }
+C_MAGENTA = if no_color() { "" } else { MAGENTA }
+C_NC = if no_color() { "" } else { NC }
+
+# --- small utilities ---------------------------------------------------------
+sh(argv) = run(argv)
+
+sh_ok(argv) = {
+    r = sh(argv)
+    get(r, "code", 1) == 0
+}
+
+sh_out(argv) = {
+    r = sh(argv)
+    trim(get(r, "out", ""))
+}
+
+sh_lines(argv) = {
+    r = sh(argv)
+    out = get(r, "out", "")
+    if out == "" { [] } else { split(out, "\n")|?(_ != "") }
+}
+
+file_exists(path) = sh_ok(["test", "-e", path])
+is_dir(path) = sh_ok(["test", "-d", path])
+is_file(path) = sh_ok(["test", "-f", path])
+
+mkdir_p(path) = { sh(["mkdir", "-p", path]); path }
+
+read_text(path) = read(path) ?? ""
+
+write_text(path, content) = {
+    mkdir_p(parent_dir(path))
+    write(path, content)
+    true
+}
+
+parent_dir(path) = {
+    parts = split(path, "/")
+    if len(parts) <= 1 { return "." }
+    join(take(len(parts) - 1, parts), "/")
+}
+
+has_prefix(s, p) = starts_with(s, p)
+has_suffix(s, sfx) = ends_with(s, sfx)
+
+contains_any(s, needle) = contains(s, needle)
+
+lower_s(s) = lower(s)
+
+join_ws(items) = join(items, " ")
+
+stderr_line(msg) = { _ignored = run(["bash", "-lc", "printf '%b\n' \"$1\" >&2", "_", msg]); msg }
+stdout_line(msg) = { > msg; msg }
+say(msg) = if JSON_MODE { stderr_line(msg) } else { stdout_line(msg) }
+
+printf_line(msg) = say(msg)
+
+eprint_line(msg) = stderr_line(msg)
+
+die(msg) = { stderr_line("{C_RED}✖ {msg}{C_NC}"); exit(1) }
+
+warn(msg) = if JSON_MODE { stderr_line("{C_YELLOW}⚠ {msg}{C_NC}") } else { stdout_line("{C_YELLOW}⚠ {msg}{C_NC}") }
+
+info(msg) = if JSON_MODE { stderr_line("{C_BLUE}::{C_NC} {C_CYAN}{msg}{C_NC}") } else { stdout_line("{C_BLUE}::{C_NC} {C_CYAN}{msg}{C_NC}") }
+
+ok(msg) = if JSON_MODE { stderr_line("{C_GREEN}✔ {msg}{C_NC}") } else { stdout_line("{C_GREEN}✔ {msg}{C_NC}") }
+
+starts_with_any(s, prefixes) = {
+    found = false
+    p: prefixes {
+        if not found and starts_with(s, p) { found = true }
+    }
+    found
+}
+
+# safe int parse
+to_int(s) = int(trim(s)) ?? 0
+
+# string contains char? use contains
+has(s, needle) = contains(s, needle)
+
+# --- argument parsing --------------------------------------------------------
+ARGV = args()
+
+flag_present(name) = {
+    found = false
+    a: ARGV { if a == name { found = true } }
+    found
+}
+
+flag_value(name, fallback) = {
+    result = fallback
+    i = 0
+    while i < len(ARGV) {
+        if ARGV[i] == name and (i + 1) < len(ARGV) { result = ARGV[i + 1] }
+        i = i + 1
+    }
+    result
+}
+
+APPLY_ID = flag_value("--apply", "")
+CANCEL_ID = flag_value("--cancel", "")
+
+filtered_args() = {
+    out = []
+    i = 0
+    while i < len(ARGV) {
+        a = ARGV[i]
+        if (a == "--dry-run" or a == "-d" or a == "--json" or a == "--jsonl" or a == "--yes" or a == "-y") {
+            i = i + 1
+        } else {
+            if (a == "--apply" or a == "--cancel") {
+                i = i + 2
+            } else {
+                out = append(out, a)
+                i = i + 1
+            }
+        }
+    }
+    out
+}
+
+DRY_RUN = flag_present("--dry-run") or flag_present("-d")
+JSON_MODE = flag_present("--json") or flag_present("--jsonl")
+JSONL_MODE = flag_present("--jsonl")
+ASSUME_YES = flag_present("--yes") or flag_present("-y")
+
+POSITIONAL = filtered_args()
+COMMAND = if len(POSITIONAL) > 0 { POSITIONAL[0] } else { "" }
+CMD_ARGS = if len(POSITIONAL) > 1 { drop(1, POSITIONAL) } else { [] }
+FIRST_ARG = if len(CMD_ARGS) > 0 { CMD_ARGS[0] } else { "" }
+
+# --- locale/messages (EN core, FR minimal fallback via env) ------------------
+detect_lang() = {
+    raw = env("LC_ALL") ?? (env("LANG") ?? "en")
+    code = lower_s(split(raw, "_")[0])
+    if (code == "fr" or code == "en" or code == "de" or code == "es" or code == "it" or code == "pt") { return code }
+    "en"
+}
+LANG_CODE = detect_lang()
+
+msg_en(k) = get({
+    "usage": "Usage: dbp <command> [options]",
+    "usage_add": "Usage: dbp install <owner/repo|package|catalog:name>",
+    "usage_remove": "Usage: dbp remove <package>",
+    "usage_info": "Usage: dbp info <owner/repo>",
+    "usage_search": "Usage: dbp search <query>",
+    "usage_token": "Usage: dbp token <github_pat>",
+    "no_sources": "No tracked sources. Use 'dbp install owner/repo' first.",
+    "unknown_cmd": "Unknown command",
+    "op_canceled": "Operation canceled.",
+    "dry_run": "[Dry-run] No changes were applied.",
+    "searching": "Searching APT and GitHub...",
+    "no_results": "No results found.",
+    "installing_apt": "Installing APT package:",
+    "installing_gh": "Installing GitHub release:",
+    "already_installed": "Package is already installed:",
+    "not_installed": "Package is not installed:",
+    "done": "Done.",
+    "doctor_ok": "No issues detected.",
+    "history_empty": "No transaction history yet.",
+    "token_saved": "GitHub token saved.",
+    "token_removed": "GitHub token removed.",
+    "cache_cleared": "Cache cleared.",
+    "lock_busy": "Another Debup operation is running; lock is busy."
+}, k, k)
+
+msg_fr(k) = get({
+    "usage": "Utilisation : dbp <commande> [options]",
+    "usage_add": "Utilisation : dbp install <owner/repo|paquet|catalog:nom>",
+    "usage_remove": "Utilisation : dbp remove <paquet>",
+    "usage_info": "Utilisation : dbp info <owner/repo>",
+    "usage_search": "Utilisation : dbp search <requête>",
+    "usage_token": "Utilisation : dbp token <github_pat>",
+    "no_sources": "Aucune source suivie. Utilisez 'dbp install owner/repo' d'abord.",
+    "unknown_cmd": "Commande inconnue",
+    "op_canceled": "Opération annulée.",
+    "dry_run": "[Dry-run] Aucun changement appliqué.",
+    "searching": "Recherche APT et GitHub...",
+    "no_results": "Aucun résultat trouvé.",
+    "installing_apt": "Installation du paquet APT :",
+    "installing_gh": "Installation depuis GitHub :",
+    "already_installed": "Paquet déjà installé :",
+    "not_installed": "Paquet non installé :",
+    "done": "Terminé.",
+    "doctor_ok": "Aucun problème détecté.",
+    "history_empty": "Aucun historique de transaction.",
+    "token_saved": "Jeton GitHub enregistré.",
+    "token_removed": "Jeton GitHub supprimé.",
+    "cache_cleared": "Cache nettoyé.",
+    "lock_busy": "Une autre opération Debup est en cours ; verrou occupé."
+}, k, msg_en(k))
+
+M(k) = if LANG_CODE == "fr" { msg_fr(k) } else { msg_en(k) }
+
+# --- system / package helpers ------------------------------------------------
+is_root() = {
+    uid = sh_out(["id", "-u"])
+    uid == "0"
+}
+
+sudo_prefix() = if is_root() { [] } else { ["sudo"] }
+
+apt_get(args2) = sh(concat(sudo_prefix(), concat(["apt-get"], args2)))
+apt_cache(args2) = sh(concat(["apt-cache"], args2))
+dpkg_query(args2) = sh(concat(["dpkg-query"], args2))
+dpkg_deb(args2) = sh(concat(["dpkg-deb"], args2))
+
+dpkg_installed_version(pkg) = {
+    r = dpkg_query(["-W", "-f=$\{Version}", pkg])
+    if get(r, "code", 1) == 0 { return trim(get(r, "out", "")) }
+    ""
+}
+
+is_installed(pkg) = {
+    v = dpkg_installed_version(pkg)
+    v != "" and v != none
+}
+
+apt_candidate_version(pkg) = {
+    r = sh(["apt-cache", "policy", pkg])
+    if get(r, "code", 1) != 0 { return "" }
+    out = get(r, "out", "")
+    lines_ = split(out, "\n")
+    cand = ""
+    l: lines_ {
+        tl = trim(l)
+        if starts_with(tl, "Candidate:") {
+            cand = trim(replace(tl, "Candidate:", ""))
+        }
+    }
+    if cand == "(none)" { return "" }
+    cand
+}
+
+apt_show_field(pkg, field) = {
+    r = apt_cache(["show", pkg])
+    if get(r, "code", 1) != 0 { return "" }
+    out = get(r, "out", "")
+    val = ""
+    prefix = "{field}:"
+    l: split(out, "\n") {
+        if starts_with(l, prefix) and val == "" {
+            val = trim(drop(len(prefix), l))
+        }
+    }
+    val
+}
+
+arch_norm() = {
+    a = sh_out(["dpkg", "--print-architecture"])
+    if a == "" { return "amd64" }
+    a
+}
+
+arch_aliases(arch) = {
+    if arch == "amd64" { return ["amd64", "x86_64", "x64"] }
+    if arch == "arm64" { return ["arm64", "aarch64"] }
+    if arch == "armhf" { return ["armhf", "armv7l", "armv7"] }
+    if arch == "i386" { return ["i386", "i686", "x86"] }
+    [arch]
+}
+
+# --- curl / GitHub -----------------------------------------------------------
+CURL_BASE = ["curl", "-fsSL", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: debup-zyq/{VERSION}"]
+
+token_file() = "{CONF_DIR}/token"
+
+load_token() = {
+    t = trim(read_text(token_file()))
+    if t != "" { return t }
+    trim(env("GITHUB_TOKEN") ?? (env("GH_TOKEN") ?? ""))
+}
+
+github_get(url) = {
+    tok = load_token()
+    argv = if tok == "" { concat(CURL_BASE, [url]) } else { concat(CURL_BASE, ["-H", "Authorization: Bearer {tok}", url]) }
+    r = sh(argv)
+    if get(r, "code", 1) != 0 {
+        return ({"ok": false, "error": trim(get(r, "err", "curl failed")), "data": none})
+    }
+    body = get(r, "out", "")
+    data = from_json(body) ?? none
+    if data == none {
+        return ({"ok": false, "error": "invalid JSON from GitHub", "data": none})
+    }
+    ({"ok": true, "error": "", "data": data})
+}
+
+github_repo_latest(owner_repo) = github_get("https://api.github.com/repos/{owner_repo}/releases/latest")
+
+github_repo_releases(owner_repo) = github_get("https://api.github.com/repos/{owner_repo}/releases?per_page=10")
+
+github_search_repos(query) = github_get("https://api.github.com/search/repositories?q={query}+topic:deb&per_page=10")
+
+# --- sources tracking (pipe-delimited: pkg|repo|arch) ------------------------
+ensure_conf() = {
+    mkdir_p(CONF_DIR)
+    mkdir_p(PLAN_DIR)
+    mkdir_p(CACHE_DIR)
+    if not is_file(SOURCES_FILE) { sh(["touch", SOURCES_FILE]) }
+    true
+}
+
+lock_acquire() = {
+    mkdir_p("/run/lock")
+    r = sh(["mkdir", LOCK_DIR])
+    if get(r, "code", 1) == 0 { LOCK_STATE["held"] = true; return true }
+    # stale lock? if older than 30 min, remove
+    age = sh_out(["bash", "-lc", "if [ -d '{LOCK_DIR}' ]; then find '{LOCK_DIR}' -maxdepth 0 -mmin +30 -print 2>/dev/null; fi"])
+    if trim(age) != "" {
+        sh(["rmdir", LOCK_DIR])
+        r2 = sh(["mkdir", LOCK_DIR])
+        if get(r2, "code", 1) == 0 { LOCK_STATE["held"] = true; return true }
+    }
+    false
+}
+
+lock_release() = {
+    if get(LOCK_STATE, "held", false) {
+        sh(["rmdir", LOCK_DIR])
+        LOCK_STATE["held"] = false
+    }
+    true
+}
+
+with_lock(action_name) = {
+    if not lock_acquire() {
+        if JSON_MODE { emit_json_err(action_name, "lock_busy", M("lock_busy")) } else { say("{C_RED}{M("lock_busy")}{C_NC}") }
+        return false
+    }
+    true
+}
+
+read_sources() = {
+    if not is_file(SOURCES_FILE) { return [] }
+    txt = read_text(SOURCES_FILE)
+    if trim(txt) == "" { return [] }
+    lines_ = split(txt, "\n")|?(trim(_) != "")|?(not starts_with(trim(_), "#"))
+    (lines_|((line)->{
+        parts = split(line, "|")
+        pkg = if len(parts) > 0 { trim(parts[0]) } else { "" }
+        repo = if len(parts) > 1 { trim(parts[1]) } else { "" }
+        arch = if len(parts) > 2 { trim(parts[2]) } else { "" }
+        ({"pkg": pkg, "repo": repo, "arch": arch, "line": line})
+    }))|?(get(_, "pkg", "") != "")
+}
+
+source_for_pkg(pkg) = {
+    rows = read_sources()|?(get(_, "pkg", "") == pkg)
+    if len(rows) == 0 { none } else { rows[0] }
+}
+
+upsert_source(pkg, repo, arch) = {
+    ensure_conf()
+    rows = read_sources()|?(get(_, "pkg", "") != pkg)
+    new_row = {"pkg": pkg, "repo": repo, "arch": arch, "line": "{pkg}|{repo}|{arch}"}
+    all = append(rows, new_row)
+    content = join(all|(r)->get(r,"line",""), "\n")
+    write_text(SOURCES_FILE, if content == "" { "" } else { "{content}\n" })
+    true
+}
+
+remove_source(pkg) = {
+    ensure_conf()
+    rows = read_sources()|?(get(_, "pkg", "") != pkg)
+    content = join(rows|(r)->get(r,"line",""), "\n")
+    write_text(SOURCES_FILE, if content == "" { "" } else { "{content}\n" })
+    true
+}
+
+# --- history (jsonl) ---------------------------------------------------------
+history_append(entry) = {
+    mkdir_p(parent_dir(HISTORY_FILE))
+    line = to_json(entry)
+    prev = read_text(HISTORY_FILE)
+    newc = if trim(prev) == "" { "{line}\n" } else { "{prev}{line}\n" }
+    # best effort; history is not critical
+    _ignored = write(HISTORY_FILE, newc) ?? none
+    true
+}
+
+read_history() = {
+    if not is_file(HISTORY_FILE) { return [] }
+    txt = read_text(HISTORY_FILE)
+    if trim(txt) == "" { return [] }
+    split(txt, "\n")|?(trim(_) != "")|((l)->(from_json(l) ?? none))|?(_ != none)
+}
+
+# --- GitHub release helpers --------------------------------------------------
+pick_deb_asset(release, arch) = {
+    assets = get(release, "assets", [])
+    aliases = arch_aliases(arch)
+    found = none
+    a: assets {
+        name = lower_s(get(a, "name", ""))
+        url = get(a, "browser_download_url", "")
+        if has_suffix(name, ".deb") and url != "" {
+            match = false
+            al: aliases { if not match and contains(name, lower_s(al)) { match = true } }
+            # also accept "all" arch packages
+            if not match and contains(name, "all") { match = true }
+            # if no arch token found in name, accept as fallback only when none chosen
+            if match and found == none { found = a }
+        }
+    }
+    # fallback: any .deb
+    if found == none {
+        a2: assets {
+            name = lower_s(get(a2, "name", ""))
+            url = get(a2, "browser_download_url", "")
+            if found == none and has_suffix(name, ".deb") and url != "" { found = a2 }
+        }
+    }
+    found
+}
+
+release_version(release) = {
+    tag = get(release, "tag_name", "")
+    t = if starts_with(tag, "v") { drop(1, tag) } else { tag }
+    t
+}
+
+repo_from_input(input) = {
+    s = trim(input)
+    s2 = replace(replace(replace(s, "https://github.com/", ""), "http://github.com/", ""), "github.com/", "")
+    s3 = if ends_with(s2, ".git") { replace(s2, ".git", "") } else { s2 }
+    # keep owner/repo only
+    parts = split(s3, "/")|?(_ != "")
+    if len(parts) >= 2 { return "{parts[0]}/{parts[1]}" }
+    s3
+}
+
+# --- checksum verification ---------------------------------------------------
+sha256_file(path) = {
+    r = sh(["sha256sum", path])
+    if get(r, "code", 1) != 0 { return "" }
+    out = trim(get(r, "out", ""))
+    parts = split(out, " ")
+    if len(parts) > 0 { return trim(parts[0]) }
+    ""
+}
+
+verify_sha256(path, expected) = {
+    actual = sha256_file(path)
+    (actual != "") and (lower_s(actual) == lower_s(trim(expected)))
+}
+
+# --- commands ----------------------------------------------------------------
+cmd_help() = {
+    say("{C_BOLD}debup {VERSION}{C_NC} - Hybrid package manager (APT + GitHub Releases)")
+    say("")
+    say("{M("usage")}")
+    say("")
+    say("Commands:")
+    say("  install, -i, -a <target>     Install an APT package or GitHub repo (owner/repo[@tag])")
+    say("  remove,  -r <package>        Purge and untrack a package")
+    say("  search,  -s <query>          Search APT and GitHub")
+    say("  info,    -f <owner/repo>     Show GitHub release metadata")
+    say("  inspect, -I <owner/repo>     Inspect release assets and checksums")
+    say("  update,  -v                  Check for updates")
+    say("  upgrade, -u                  Apply available updates")
+    say("  list,    -l                  List tracked GitHub sources")
+    say("  pin,     -p <package>        Hold a package (apt-mark hold)")
+    say("  unpin,   -n <package>        Unhold a package")
+    say("  stats,   -S                  Show status summary")
+    say("  doctor                       Diagnose system health")
+    say("  history                      Show transaction history")
+    say("  undo                         Reinstall last known GitHub version (best effort)")
+    say("  plan     [--cancel <id>]     Plan management (simplified)")
+    say("  config   <show|get|set> ...  Read or write config")
+    say("  catalog  <list|search|show>  Browse curated catalog")
+    say("  token    [PAT]               Save or clear GitHub token")
+    say("  clean,   -c                  Clear debup cache")
+    say("  version, --version           Show version")
+    say("  help,    -h                  Show this help")
+    say("")
+    say("Options:")
+    say("  --dry-run, -d   Preview without applying changes")
+    say("  --yes, -y       Assume yes for prompts")
+    say("  --json          Emit JSON (schema {SCHEMA}) for supported commands")
+    say("  --jsonl         Stream JSONL for search")
+    say("")
+    say("Examples:")
+    say("  dbp search ripgrep")
+    say("  dbp install BurntSushi/ripgrep")
+    say("  dbp install ripgrep")
+    say("  dbp --json search terminal")
+}
+
+cmd_version() = { > "debup {VERSION}" }
+
+emit_json(obj) = { > to_json(obj); 0 }
+
+emit_json_err(command, code, message) = {
+    _ignored = emit_json({"schema": SCHEMA, "command": command, "errors": [{"source": "debup", "code": code, "message": message}], "complete": false})
+    1
+}
+
+# --- search ------------------------------------------------------------------
+apt_search(query, limit_n) = {
+    r = sh(["apt-cache", "search", query])
+    if get(r, "code", 1) != 0 { return [] }
+    out = get(r, "out", "")
+    lines_ = if trim(out) == "" { [] } else { split(out, "\n")|?(trim(_) != "") }
+    picked = take(limit_n, lines_)
+    picked|((line)->{
+        # format: "pkg - desc"
+        parts = split(line, " - ")
+        name = if len(parts) > 0 { trim(parts[0]) } else { trim(line) }
+        desc = if len(parts) > 1 { trim(join(drop(1, parts), " - ")) } else { "" }
+        ({"source": "apt", "name": name, "description": desc})
+    })
+}
+
+github_search(query, limit_n) = {
+    # Use GitHub repo search API (simple). URL-encode spaces minimally.
+    q = replace(trim(query), " ", "+")
+    res = github_get("https://api.github.com/search/repositories?q={q}+in:name&per_page={str(limit_n)}")
+    if not get(res, "ok", false) { return [] }
+    data = get(res, "data", {})
+    items = get(data, "items", [])
+    items|((it)->{
+        full = get(it, "full_name", "")
+        desc = get(it, "description", "") ?? ""
+        stars = get(it, "stargazers_count", 0)
+        url = get(it, "html_url", "")
+        ({"source": "github", "name": full, "description": desc, "stars": stars, "url": url})
+    })
+}
+
+catalog_search(query, limit_n) = {
+    db = catalog_db_path()
+    if db == "" { return [] }
+    txt = read_text(db)
+    if trim(txt) == "" { return [] }
+    ql = lower_s(trim(query))
+    raw = split(txt, "\n")|?(trim(_) != "")|?(not starts_with(trim(_), "#"))
+    rows = (raw|((line)->{
+        parts = split(line, "|")
+        name = if len(parts) > 0 { trim(parts[0]) } else { "" }
+        repo = if len(parts) > 1 { trim(parts[1]) } else { "" }
+        desc = if len(parts) > 2 { trim(parts[2]) } else { "" }
+        ({"source":"catalog", "name": name, "repo": repo, "description": desc})
+    }))|?((contains(lower_s(get(_, "name", "")), ql)) or (contains(lower_s(get(_, "description", "")), ql)) or (contains(lower_s(get(_, "repo", "")), ql)))
+    take(limit_n, rows)
+}
+
+cmd_search(query) = {
+    if trim(query) == "" {
+        if JSON_MODE { emit_json_err("search", "missing_query", M("usage_search")) } else { say("{C_YELLOW}{M("usage_search")}{C_NC}") }
+        return 1
+    }
+    if not JSON_MODE { info("{M("searching")} ({query})") }
+    apt = apt_search(query, 15)
+    gh = github_search(query, 10)
+    cat = catalog_search(query, 15)
+    if JSON_MODE {
+        if JSONL_MODE {
+            a: apt { > to_json({"schema": SCHEMA, "command": "search", "type": "result", "item": a}) }
+            c: cat { > to_json({"schema": SCHEMA, "command": "search", "type": "result", "item": c}) }
+            g: gh { > to_json({"schema": SCHEMA, "command": "search", "type": "result", "item": g}) }
+            > to_json({"schema": SCHEMA, "command": "search", "type": "summary", "complete": true, "counts": {"apt": len(apt), "catalog": len(cat), "github": len(gh)}})
+        } else {
+            emit_json({"schema": SCHEMA, "command": "search", "query": query, "results": {"apt": apt, "catalog": cat, "github": gh}, "counts": {"apt": len(apt), "catalog": len(cat), "github": len(gh)}, "complete": true, "errors": []})
+        }
+        return 0
+    }
+    say("")
+    say("{C_BOLD}APT{C_NC} ({str(len(apt))})")
+    if len(apt) == 0 { say("  {C_GRAY}{M("no_results")}{C_NC}") }
+    else { a: apt { say("  {C_GREEN}{get(a,"name","")}{C_NC} - {get(a,"description","")}") } }
+    say("")
+    say("{C_BOLD}Catalog{C_NC} ({str(len(cat))})")
+    if len(cat) == 0 { say("  {C_GRAY}{M("no_results")}{C_NC}") }
+    else { c: cat { say("  {C_MAGENTA}{get(c,"name","")}{C_NC} ({get(c,"repo","")}) - {get(c,"description","")}") } }
+    say("")
+    say("{C_BOLD}GitHub{C_NC} ({str(len(gh))})")
+    if len(gh) == 0 { say("  {C_GRAY}{M("no_results")}{C_NC}") }
+    else { g: gh { say("  {C_CYAN}{get(g,"name","")}{C_NC} ★{str(get(g,"stars",0))} - {get(g,"description","")}") } }
+    say("")
+    0
+}
+
+# --- info / inspect ----------------------------------------------------------
+cmd_info(repo_input) = {
+    repo = repo_from_input(repo_input)
+    if trim(repo) == "" or not contains(repo, "/") {
+        if JSON_MODE { emit_json_err("info", "bad_repo", M("usage_info")) } else { > "{C_YELLOW}{M("usage_info")}{C_NC}" }
+        return 1
+    }
+    res = github_repo_latest(repo)
+    if not get(res, "ok", false) {
+        if JSON_MODE { emit_json_err("info", "github_error", get(res, "error", "GitHub API error")) }
+        else { > "{C_RED}✖ {get(res, "error", "GitHub API error")}{C_NC}" }
+        return 1
+    }
+    rel = get(res, "data", {})
+    tag = get(rel, "tag_name", "")
+    name = get(rel, "name", tag)
+    body = get(rel, "body", "") ?? ""
+    assets = get(rel, "assets", [])
+    asset_list = assets|((a)->({"name": get(a, "name", ""), "size": get(a, "size", 0), "url": get(a, "browser_download_url", "")}))
+    if JSON_MODE {
+        emit_json({"schema": SCHEMA, "command": "info", "repo": repo, "tag": tag, "name": name, "assets": asset_list, "complete": true, "errors": []})
+    } else {
+        say("{C_BOLD}{repo}{C_NC}")
+        say("  Tag:     {tag}")
+        say("  Name:    {name}")
+        say("  Assets:  {str(len(assets))}")
+        a: assets {
+            an = get(a, "name", "")
+            sz = get(a, "size", 0)
+            say("    - {an} ({str(sz)} bytes)")
+        }
+        if trim(body) != "" {
+            say("")
+            say("{C_BOLD}Release notes (preview):{C_NC}")
+            preview = take(20, split(body, "\n"))
+            l: preview { > "  {l}" }
+        }
+    }
+    0
+}
+
+cmd_inspect(repo_input) = {
+    repo = repo_from_input(repo_input)
+    if trim(repo) == "" or not contains(repo, "/") {
+        if JSON_MODE { emit_json_err("inspect", "bad_repo", M("usage_info")) } else { > "{C_YELLOW}{M("usage_info")}{C_NC}" }
+        return 1
+    }
+    res = github_repo_latest(repo)
+    if not get(res, "ok", false) {
+        if JSON_MODE { emit_json_err("inspect", "github_error", get(res, "error", "GitHub API error")) }
+        else { > "{C_RED}✖ {get(res, "error", "GitHub API error")}{C_NC}" }
+        return 1
+    }
+    rel = get(res, "data", {})
+    tag = get(rel, "tag_name", "")
+    assets = get(rel, "assets", [])
+    arch = arch_norm()
+    chosen = pick_deb_asset(rel, arch)
+    control = ""
+    files = []
+    scripts = []
+    if chosen != none {
+        asset_name = get(chosen, "name", "package.deb")
+        url = get(chosen, "browser_download_url", "")
+        tmp = "/tmp/debup-inspect-{replace(repo, "/", "-")}.deb"
+        if download_file(url, tmp) {
+            c = sh(["dpkg-deb", "-I", tmp])
+            if get(c, "code", 1) == 0 { control = get(c, "out", "") }
+            f = sh(["dpkg-deb", "-c", tmp])
+            if get(f, "code", 1) == 0 {
+                files = list(split(get(f, "out", ""), "\n")|?(trim(_) != ""))
+            }
+            # maintainer scripts
+            ctrl_list = sh(["dpkg-deb", "--ctrl-tarfile", tmp])
+            if get(ctrl_list, "code", 1) == 0 {
+                # list control members via tar
+                t = sh(["bash", "-lc", "dpkg-deb --ctrl-tarfile '{tmp}' | tar -t 2>/dev/null || true"])
+                if get(t, "code", 1) == 0 {
+                    scripts = list(split(get(t, "out", ""), "\n")|?(trim(_) != "")|?((n)->(n == "./preinst" or n == "./postinst" or n == "./prerm" or n == "./postrm" or n == "preinst" or n == "postinst" or n == "prerm" or n == "postrm")))
+                }
+            }
+        } else {
+            warn("Could not download asset for inspection")
+        }
+    }
+    if JSON_MODE {
+        emit_json({"schema": SCHEMA, "command": "inspect", "repo": repo, "tag": tag, "arch": arch, "assets": assets|((a)->({"name": get(a,"name",""), "url": get(a,"browser_download_url","")})), "selected": if chosen == none { none } else { ({"name": get(chosen,"name",""), "url": get(chosen,"browser_download_url","")}) }, "control": control, "files_count": len(files), "maintainer_scripts": scripts, "complete": true, "errors": []})
+    } else {
+        say("{C_BOLD}Inspect {repo}@{tag}{C_NC}")
+        say("  Host arch: {arch}")
+        say("  Assets:")
+        a: assets { > "    - {get(a,"name","")}" }
+        if chosen == none { > "  {C_YELLOW}No compatible .deb asset found.{C_NC}" }
+        else {
+            say("  {C_GREEN}Selected asset:{C_NC} {get(chosen,"name","")}")
+            if control != "" {
+                say("")
+                say("{C_BOLD}Control:{C_NC}")
+                cl = split(control, "\n")
+                l: cl { > "  {l}" }
+            }
+            if len(files) > 0 {
+                say("")
+                say("{C_BOLD}Files (first 40):{C_NC}")
+                shown = take(40, files)
+                f: shown { > "  {f}" }
+            }
+            if len(scripts) > 0 {
+                say("")
+                say("{C_YELLOW}Maintainer scripts:{C_NC}")
+                sname: scripts { > "  - {sname}" }
+            } else {
+                say("")
+                say("{C_GREEN}No maintainer scripts detected (pre/post inst/rm).{C_NC}")
+            }
+        }
+        say("  {C_GRAY}Note: verify checksums/signature and inspect maintainer scripts before installing.{C_NC}")
+    }
+    0
+}
+
+# --- install -----------------------------------------------------------------
+download_file(url, dest) = {
+    r = sh(["curl", "-fL", "-o", dest, "-H", "User-Agent: debup-zyq/{VERSION}", url])
+    get(r, "code", 1) == 0
+}
+
+install_local_deb(path, assume_yes) = {
+    if DRY_RUN {
+        say("{C_YELLOW}{M("dry_run")}{C_NC} would install: {path}")
+        return 0
+    }
+    argv = concat(sudo_prefix(), ["dpkg", "-i", path])
+    r = sh(argv)
+    if get(r, "code", 1) != 0 {
+        # try to fix deps
+        say("{C_YELLOW}dpkg reported an issue; attempting dependency fix...{C_NC}")
+        fix = apt_get(["-f", "install", "-y"])
+        if get(fix, "code", 1) != 0 { return 1 }
+        r2 = sh(argv)
+        if get(r2, "code", 1) == 0 { return 0 }
+        return 1
+    }
+    0
+}
+
+cmd_install_github(repo_input, assume_yes) = {
+    repo = repo_from_input(repo_input)
+    # support owner/repo@tag
+    tag = ""
+    repo2 = repo
+    if contains(repo, "@") {
+        parts = split(repo, "@")
+        repo2 = parts[0]
+        tag = if len(parts) > 1 { parts[1] } else { "" }
+    }
+    if trim(repo2) == "" or not contains(repo2, "/") { > "{C_RED}✖ Invalid repo: {repo_input}{C_NC}"; return 1 }
+
+    info("{M("installing_gh")} {repo2}")
+    res = if tag == "" { github_repo_latest(repo2) } else { github_get("https://api.github.com/repos/{repo2}/releases/tags/{tag}") }
+    if not get(res, "ok", false) { > "{C_RED}✖ {get(res, "error", "GitHub API error")}{C_NC}"; return 1 }
+    rel = get(res, "data", {})
+    ver = release_version(rel)
+    arch = arch_norm()
+    asset = pick_deb_asset(rel, arch)
+    if asset == none { > "{C_RED}✖ No compatible .deb asset found for arch {arch}.{C_NC}"; return 1 }
+
+    asset_name = get(asset, "name", "package.deb")
+    url = get(asset, "browser_download_url", "")
+    tmp = "/tmp/debup-{replace(repo2, "/", "-")}-{ver}.deb"
+    say("{C_BLUE}::{C_NC} Downloading {asset_name}")
+    if not download_file(url, tmp) { > "{C_RED}✖ Download failed.{C_NC}"; return 1 }
+
+    # optional checksum: look for a .sha256 asset
+    assets = get(rel, "assets", [])
+    sum_asset = none
+    a: assets {
+        nm = lower_s(get(a, "name", ""))
+        if sum_asset == none and (contains(nm, "sha256") or has_suffix(nm, ".sha256") or has_suffix(nm, ".sha256sum")) {
+            sum_asset = a
+        }
+    }
+    if sum_asset != none {
+        sum_url = get(sum_asset, "browser_download_url", "")
+        sum_tmp = "{tmp}.sha256"
+        if download_file(sum_url, sum_tmp) {
+            sum_txt = read_text(sum_tmp)
+            # pick line matching asset name or first token
+            expected = ""
+            l: split(sum_txt, "\n") {
+                tl = trim(l)
+                if tl != "" and expected == "" {
+                    if contains(tl, asset_name) or not contains(tl, " ") { expected = trim(split(tl, " ")[0]) }
+                    else { if expected == "" { expected = trim(split(tl, " ")[0]) } }
+                }
+            }
+            if expected != "" {
+                if not verify_sha256(tmp, expected) {
+                    say("{C_RED}✖ SHA-256 verification failed for {asset_name}.{C_NC}")
+                    return 1
+                }
+                ok("SHA-256 verified")
+            } else {
+                warn("Checksum file found but no matching entry; skipping verification")
+            }
+        } else {
+            warn("Could not download checksum asset; skipping verification")
+        }
+    } else {
+        warn("No checksum asset published; integrity not verified")
+    }
+
+    if DRY_RUN {
+        say("{C_YELLOW}{M("dry_run")}{C_NC} would install {tmp} from {repo2}@{ver}")
+        return 0
+    }
+
+    rc = install_local_deb(tmp, assume_yes)
+    if rc != 0 { > "{C_RED}✖ Installation failed.{C_NC}"; return 1 }
+
+    # record tracking (pkg name from deb control)
+    pkg_name = sh_out(["dpkg-deb", "-f", tmp, "Package"])
+    if pkg_name == "" { pkg_name = replace(repo2, "/", "-") }
+    upsert_source(pkg_name, repo2, arch)
+    history_append({"action":"install","package":pkg_name,"repo":repo2,"version":ver,"arch":arch,"ok":true})
+    ok("Installed {pkg_name} ({ver}) from {repo2}")
+    0
+}
+
+cmd_install_apt(pkg, assume_yes) = {
+    if trim(pkg) == "" { > "{C_YELLOW}{M("usage_add")}{C_NC}"; return 1 }
+    info("{M("installing_apt")} {pkg}")
+    if is_installed(pkg) {
+        say("{C_GRAY}{M("already_installed")} {pkg} ({dpkg_installed_version(pkg)}){C_NC}")
+    }
+    if DRY_RUN {
+        r = apt_get(["install", "--simulate", "-y", pkg])
+        > get(r, "out", "")
+        say("{C_YELLOW}{M("dry_run")}{C_NC}")
+        return if get(r, "code", 1) == 0 { 0 } else { 1 }
+    }
+    argv = concat(sudo_prefix(), ["apt-get", "install", "-y", pkg])
+    r = sh(argv)
+    if get(r, "code", 1) != 0 { > "{C_RED}✖ APT install failed for {pkg}.{C_NC}"; return 1 }
+    history_append({"action":"install-apt","package":pkg,"ok":true})
+    ok("APT package installed: {pkg}")
+    0
+}
+
+cmd_install(target, assume_yes) = {
+    if trim(target) == "" { > "{C_YELLOW}{M("usage_add")}{C_NC}"; return 1 }
+    t = trim(target)
+    # explicit prefix
+    if starts_with(t, "apt:") { return cmd_install_apt(drop(4, t), assume_yes) }
+    if starts_with(t, "github:") { return cmd_install_github(drop(7, t), assume_yes) }
+    if starts_with(t, "catalog:") {
+        # catalog: resolve via curated_db.txt if present, else treat as apt name
+        name = drop(8, t)
+        db = "/usr/local/share/debup/curated_db.txt"
+        repo = ""
+        if is_file(db) {
+            lines_ = split(read_text(db), "\n")|?(trim(_) != "")
+            l: lines_ {
+                parts = split(l, "|")
+                if len(parts) >= 2 and trim(parts[0]) == name and repo == "" { repo = trim(parts[1]) }
+            }
+        }
+        if repo != "" { return cmd_install_github(repo, assume_yes) }
+        warn("Catalog entry not found locally for '{name}', falling back to APT")
+        return cmd_install_apt(name, assume_yes)
+    }
+    # heuristic: owner/repo or github url => github, else apt
+    if contains(t, "/") or contains(t, "github.com") { return cmd_install_github(t, assume_yes) }
+    cmd_install_apt(t, assume_yes)
+}
+
+# --- remove / pin / unpin ----------------------------------------------------
+confirm_yes(prompt) = {
+    if ASSUME_YES { return true }
+    r = sh(["bash", "-lc", "if [ -t 0 ]; then read -r -p \"{prompt} [y/N]: \" ans; echo \"$ans\"; elif [ -r /dev/tty ]; then read -r -p \"{prompt} [y/N]: \" ans </dev/tty; echo \"$ans\"; else echo n; fi"])
+    ans = lower_s(trim(get(r, "out", "n")))
+    (ans == "y" or ans == "yes" or ans == "o" or ans == "oui")
+}
+
+cmd_remove(pkg) = {
+    if trim(pkg) == "" { > "{C_YELLOW}{M("usage_remove")}{C_NC}"; return 1 }
+    if not is_installed(pkg) {
+        say("{C_YELLOW}{M("not_installed")} {pkg}{C_NC}")
+        # still untrack if tracked
+        remove_source(pkg)
+        return 0
+    }
+    info("Removing {pkg}...")
+    if DRY_RUN {
+        r = apt_get(["-s", "purge", "-y", pkg])
+        > get(r, "out", "")
+        say("{C_YELLOW}{M("dry_run")}{C_NC}")
+        return 0
+    }
+    if not confirm_yes("Purge {pkg}?") { > "{C_YELLOW}{M("op_canceled")}{C_NC}"; return 1 }
+    r = apt_get(["purge", "-y", pkg])
+    if get(r, "code", 1) != 0 { > "{C_RED}✖ Failed to purge {pkg}.{C_NC}"; return 1 }
+    remove_source(pkg)
+    history_append({"action":"remove","package":pkg,"ok":true})
+    ok("Purged {pkg}")
+    0
+}
+
+cmd_pin(pkg) = {
+    if trim(pkg) == "" { > "{C_YELLOW}Usage: dbp pin <package>{C_NC}"; return 1 }
+    r = sh(concat(sudo_prefix(), ["apt-mark", "hold", pkg]))
+    if get(r, "code", 1) != 0 { > "{C_RED}✖ {trim(get(r,"err","apt-mark hold failed"))}{C_NC}"; return 1 }
+    ok("Held {pkg}")
+    0
+}
+
+cmd_unpin(pkg) = {
+    if trim(pkg) == "" { > "{C_YELLOW}Usage: dbp unpin <package>{C_NC}"; return 1 }
+    r = sh(concat(sudo_prefix(), ["apt-mark", "unhold", pkg]))
+    if get(r, "code", 1) != 0 { > "{C_RED}✖ {trim(get(r,"err","apt-mark unhold failed"))}{C_NC}"; return 1 }
+    ok("Unheld {pkg}")
+    0
+}
+
+# --- list / stats / doctor / history ----------------------------------------
+cmd_list() = {
+    ensure_conf()
+    rows = read_sources()
+    if JSON_MODE {
+        emit_json({"schema": SCHEMA, "command": "list", "tracked": rows, "count": len(rows), "complete": true, "errors": []})
+        return 0
+    }
+    if len(rows) == 0 { > "{C_YELLOW}{M("no_sources")}{C_NC}"; return 0 }
+    say("{C_BOLD}Tracked GitHub sources ({str(len(rows))}){C_NC}")
+    r: rows {
+        pkg = get(r, "pkg", "")
+        repo = get(r, "repo", "")
+        arch = get(r, "arch", "")
+        ver = dpkg_installed_version(pkg)
+        status = if ver == "" or ver == none { "{C_RED}not installed{C_NC}" } else { "{C_GREEN}{ver}{C_NC}" }
+        arch_s = if arch == "" { "" } else { " [{arch}]" }
+        say("  - {C_CYAN}{pkg}{C_NC}  {repo}{arch_s}  {status}")
+    }
+    0
+}
+
+cmd_stats() = {
+    rows = read_sources()
+    installed_count = 0
+    r: rows { if is_installed(get(r,"pkg","")) { installed_count = installed_count + 1 } }
+    apt_n = sh_out(["bash", "-lc", "dpkg -l | grep -c '^ii' || true"])
+    api_cache = if is_dir(CACHE_DIR) { "present" } else { "missing" }
+    plans = if is_dir(PLAN_DIR) { list_dir(PLAN_DIR) ?? [] } else { [] }
+    plans_n = len(plans|?(ends_with(_, ".json")))
+    if JSON_MODE {
+        emit_json({"schema": SCHEMA, "command": "stats", "tracked": len(rows), "tracked_installed": installed_count, "apt_installed": to_int(apt_n), "cache_dir": CACHE_DIR, "cache_status": api_cache, "plans": plans_n, "sources_file": SOURCES_FILE, "history_file": HISTORY_FILE, "complete": true, "errors": []})
+        return 0
+    }
+    say("{C_BOLD}debup stats{C_NC}")
+    say("  Version:           {VERSION}")
+    say("  Tracked sources:   {str(len(rows))}")
+    say("  Tracked installed: {str(installed_count)}")
+    say("  APT installed:     {apt_n}")
+    say("  Plans pending:     {str(plans_n)}")
+    say("  Cache:             {CACHE_DIR} ({api_cache})")
+    say("  Sources file:      {SOURCES_FILE}")
+    say("  History file:      {HISTORY_FILE}")
+    0
+}
+
+cmd_doctor() = {
+    issues = []
+    if not is_file("/usr/bin/dpkg") { issues = append(issues, "dpkg not found") }
+    if not is_file("/usr/bin/apt-get") { issues = append(issues, "apt-get not found") }
+    if not is_file("/usr/bin/curl") { issues = append(issues, "curl not found") }
+    if not is_file("/usr/bin/sha256sum") { issues = append(issues, "sha256sum not found") }
+    if not is_file("/usr/bin/gpg") { issues = append(issues, "gpg not found (optional but recommended)") }
+    if not is_dir(CONF_DIR) { issues = append(issues, "config dir missing: {CONF_DIR}") }
+    if not is_file(SOURCES_FILE) { issues = append(issues, "sources file missing: {SOURCES_FILE}") }
+    if not is_dir(PLAN_DIR) { issues = append(issues, "plan dir missing: {PLAN_DIR}") }
+    # dpkg audit
+    da = sh(["dpkg", "--audit"])
+    da_out = trim(get(da, "out", ""))
+    if da_out != "" { issues = append(issues, "dpkg --audit reported issues") }
+    # lock
+    if is_dir(LOCK_DIR) { issues = append(issues, "lock directory exists: {LOCK_DIR} (stale lock?)") }
+    # sources parse
+    rows = read_sources()
+    bad = rows|?((get(_, "pkg", "") == "") or (get(_, "repo", "") == ""))
+    bad_n = len(list(bad))
+    if bad_n > 0 { issues = append(issues, "sources.list has {str(bad_n)} invalid entries") }
+    if JSON_MODE {
+        emit_json({"schema": SCHEMA, "command": "doctor", "ok": len(issues) == 0, "issues": issues, "tracked": len(rows), "complete": true, "errors": []})
+        return if len(issues) == 0 { 0 } else { 1 }
+    }
+    say("{C_BOLD}debup doctor{C_NC}")
+    if len(issues) == 0 { ok(M("doctor_ok")) }
+    else {
+        i: issues { say("  {C_RED}✖{C_NC} {i}") }
+    }
+    0
+}
+
+cmd_history() = {
+    rows = read_history()
+    if JSON_MODE {
+        emit_json({"schema": SCHEMA, "command": "history", "entries": rows, "count": len(rows), "complete": true, "errors": []})
+        return 0
+    }
+    if len(rows) == 0 { say("{C_YELLOW}{M("history_empty")}{C_NC}"); return 0 }
+    say("{C_BOLD}Transaction history ({str(len(rows))}){C_NC}")
+    r: rows {
+        action = get(r, "action", "?")
+        pkg = get(r, "package", get(r, "pkg", ""))
+        ver = get(r, "version", "")
+        okv = get(r, "ok", true)
+        mark = if okv { "{C_GREEN}✔{C_NC}" } else { "{C_RED}✖{C_NC}" }
+        say("  {mark} {action} {pkg} {ver}")
+    }
+    0
+}
+
+# --- config ------------------------------------------------------------------
+CONFIG_FILE = "{CONF_DIR}/config.json"
+
+read_config() = {
+    if not is_file(CONFIG_FILE) { return ({}) }
+    txt = read_text(CONFIG_FILE)
+    if trim(txt) == "" { return ({}) }
+    data = from_json(txt) ?? none
+    if data == none { ({}) } else { data }
+}
+
+write_config(cfg) = {
+    ensure_conf()
+    write_text(CONFIG_FILE, "{to_json(cfg)}\n")
+    true
+}
+
+cmd_config(args2) = {
+    sub = if len(args2) > 0 { args2[0] } else { "show" }
+    if sub == "show" or sub == "get" {
+        cfg = read_config()
+        if sub == "get" {
+            key = if len(args2) > 1 { args2[1] } else { "" }
+            if key == "" { > "{C_YELLOW}Usage: dbp config get <key>{C_NC}"; return 1 }
+            val = get(cfg, key, none)
+            if JSON_MODE { emit_json({"schema": SCHEMA, "command": "config", "action": "get", "key": key, "value": val, "complete": true, "errors": []}); return 0 }
+            if val == none { > "{key}: (unset)" } else { > "{key}: {str(val)}" }
+            return 0
+        }
+        if JSON_MODE { emit_json({"schema": SCHEMA, "command": "config", "action": "show", "config": cfg, "complete": true, "errors": []}); return 0 }
+        say("{C_BOLD}debup config{C_NC}")
+        ks = keys(cfg)
+        if len(ks) == 0 { > "  (empty)" } else { k: ks { > "  {k} = {str(get(cfg, k, none))}" } }
+        return 0
+    }
+    if sub == "set" {
+        key = if len(args2) > 1 { args2[1] } else { "" }
+        val = if len(args2) > 2 { args2[2] } else { "" }
+        if key == "" { > "{C_YELLOW}Usage: dbp config set <key> <value>{C_NC}"; return 1 }
+        if DRY_RUN { > "{C_YELLOW}{M("dry_run")}{C_NC} would set {key}={val}"; return 0 }
+        cfg = read_config()
+        cfg[key] = val
+        write_config(cfg)
+        if JSON_MODE { emit_json({"schema": SCHEMA, "command": "config", "action": "set", "key": key, "value": val, "complete": true, "errors": []}); return 0 }
+        ok("Config set: {key}={val}")
+        return 0
+    }
+    say("{C_YELLOW}Usage: dbp config <show|get|set> [key] [value]{C_NC}")
+    1
+}
+
+# --- catalog (curated) -------------------------------------------------------
+catalog_db_path() = {
+    if is_file("/usr/local/share/debup/curated_db.txt") { return "/usr/local/share/debup/curated_db.txt" }
+    if is_file("/usr/share/debup/curated_db.txt") { return "/usr/share/debup/curated_db.txt" }
+    ""
+}
+
+cmd_catalog(args2) = {
+    sub = if len(args2) > 0 { args2[0] } else { "list" }
+    q = if len(args2) > 1 { args2[1] } else { "" }
+    db = catalog_db_path()
+    rows = []
+    if db != "" {
+        txt = read_text(db)
+        raw = if trim(txt) == "" { [] } else { split(txt, "\n")|?(trim(_) != "")|?(not starts_with(trim(_), "#")) }
+        rows = (raw|((line)->{
+            parts = split(line, "|")
+            name = if len(parts) > 0 { trim(parts[0]) } else { "" }
+            repo = if len(parts) > 1 { trim(parts[1]) } else { "" }
+            desc = if len(parts) > 2 { trim(parts[2]) } else { "" }
+            ({"name": name, "repo": repo, "description": desc})
+        }))|?(_["name"] != "")
+    }
+    if sub == "search" and q != "" {
+        ql = lower_s(q)
+        rows = rows|?((contains(lower_s(get(_, "name", "")), ql)) or (contains(lower_s(get(_, "description", "")), ql)) or (contains(lower_s(get(_, "repo", "")), ql)))
+    }
+    if sub == "show" and q != "" {
+        rows = rows|?(get(_, "name", "") == q)
+    }
+    if JSON_MODE {
+        emit_json({"schema": SCHEMA, "command": "catalog", "action": sub, "query": q, "items": rows, "count": len(rows), "complete": true, "errors": []})
+        return 0
+    }
+    say("{C_BOLD}Catalog ({str(len(rows))}){C_NC}")
+    if len(rows) == 0 { > "  {C_GRAY}No catalog entries found.{C_NC}"; return 0 }
+    r: rows { > "  - {C_CYAN}{get(r,"name","")}{C_NC}  {get(r,"repo","")}  {get(r,"description","")}" }
+    0
+}
+
+# --- token / clean -----------------------------------------------------------
+cmd_token(arg) = {
+    ensure_conf()
+    tf = token_file()
+    if trim(arg) == "" {
+        # clear token
+        if DRY_RUN { > "{C_YELLOW}{M("dry_run")}{C_NC} would clear token"; return 0 }
+        if is_file(tf) { sh(["rm", "-f", tf]) }
+        ok(M("token_removed"))
+        return 0
+    }
+    if DRY_RUN { > "{C_YELLOW}{M("dry_run")}{C_NC} would save token"; return 0 }
+    write_text(tf, "{trim(arg)}\n")
+    sh(["chmod", "600", tf])
+    ok(M("token_saved"))
+    0
+}
+
+cmd_clean() = {
+    if DRY_RUN { > "{C_YELLOW}{M("dry_run")}{C_NC} would clear {CACHE_DIR}"; return 0 }
+    if is_dir(CACHE_DIR) { sh(["rm", "-rf", CACHE_DIR]) }
+    mkdir_p(CACHE_DIR)
+    ok(M("cache_cleared"))
+    0
+}
+
+# --- update / upgrade --------------------------------------------------------
+cmd_update(target_pkg) = {
+    ensure_conf()
+    rows = read_sources()
+    if target_pkg != "" { rows = rows|?(get(_, "pkg", "") == target_pkg or get(_, "repo", "") == target_pkg) }
+    updates = []
+    r: rows {
+        pkg = get(r, "pkg", "")
+        repo = get(r, "repo", "")
+        if pkg != "" and repo != "" {
+            installed = dpkg_installed_version(pkg)
+            res = github_repo_latest(repo)
+            if get(res, "ok", false) {
+                rel = get(res, "data", {})
+                latest = release_version(rel)
+                if installed != "" and latest != "" and installed != latest {
+                    updates = append(updates, {"package": pkg, "repo": repo, "installed": installed, "latest": latest})
+                }
+            }
+        }
+    }
+    # apt upgradable
+    apt_r = sh(["apt", "list", "--upgradable"])
+    apt_lines = if get(apt_r,"code",1) == 0 { split(get(apt_r,"out",""), "\n")|?(trim(_) != "")|?(not starts_with(_, "Listing")) } else { [] }
+
+    if JSON_MODE {
+        emit_json({"schema": SCHEMA, "command": "update", "github_updates": updates, "apt_upgradable": apt_lines, "complete": true, "errors": []})
+        return 0
+    }
+    say("{C_BOLD}GitHub tracked updates ({str(len(updates))}){C_NC}")
+    if len(updates) == 0 { > "  {C_GRAY}No tracked GitHub updates found.{C_NC}" }
+    else {
+        u: updates { > "  - {get(u,"package","")}: {get(u,"installed","")} -> {get(u,"latest","")} ({get(u,"repo","")})" }
+    }
+    say("")
+    say("{C_BOLD}APT upgradable ({str(len(apt_lines))}){C_NC}")
+    if len(apt_lines) == 0 { > "  {C_GRAY}No APT upgrades pending.{C_NC}" }
+    else {
+        l: apt_lines { > "  {l}" }
+    }
+    0
+}
+
+cmd_upgrade() = {
+    # apt upgrade
+    info("Updating APT indexes...")
+    if not DRY_RUN {
+        u = apt_get(["update"])
+        if get(u, "code", 1) != 0 { warn("apt-get update reported errors (continuing)") }
+    }
+    info("Upgrading APT packages...")
+    if DRY_RUN {
+        r = apt_get(["upgrade", "--simulate", "-y"])
+        > get(r, "out", "")
+    } else {
+        r = apt_get(["upgrade", "-y"])
+        if get(r, "code", 1) != 0 { > "{C_RED}✖ APT upgrade failed.{C_NC}"; return 1 }
+        ok("APT upgrade completed")
+    }
+
+    # github tracked updates
+    rows = read_sources()
+    updated = 0
+    r0: rows {
+        pkg = get(r0, "pkg", "")
+        repo = get(r0, "repo", "")
+        if pkg != "" and repo != "" {
+            installed = dpkg_installed_version(pkg)
+            res = github_repo_latest(repo)
+            if get(res, "ok", false) {
+                rel = get(res, "data", {})
+                latest = release_version(rel)
+                if installed != "" and latest != "" and installed != latest {
+                    info("Updating {pkg} {installed} -> {latest}")
+                    rc = cmd_install_github(repo, true)
+                    if rc == 0 { updated = updated + 1 }
+                }
+            }
+        }
+    }
+    if not JSON_MODE { ok("Upgrade finished. GitHub packages updated: {str(updated)}") }
+    0
+}
+
+# --- plan/apply (minimal but real) -------------------------------------------
+plan_id() = {
+    ts = sh_out(["date", "+%s"])
+    pid = sh_out(["bash", "-lc", "echo $$"])
+    "tx-{ts}-{pid}"
+}
+
+plan_path(id) = "{PLAN_DIR}/{id}.json"
+
+save_plan(plan) = {
+    mkdir_p(PLAN_DIR)
+    id = get(plan, "id", "")
+    if id == "" { return "" }
+    path = plan_path(id)
+    write_text(path, "{to_json(plan)}\n")
+    id
+}
+
+load_plan(id) = {
+    path = plan_path(id)
+    if not is_file(path) { return none }
+    txt = read_text(path)
+    from_json(txt) ?? none
+}
+
+remove_plan(id) = {
+    path = plan_path(id)
+    if is_file(path) { sh(["rm", "-f", path]) }
+    true
+}
+
+plan_simulate_apt_install(pkg) = {
+    r = sh(["apt-get", "-s", "install", "-y", pkg])
+    out = get(r, "out", "")
+    lines_ = split(out, "\n")|?(trim(_) != "")
+    inst = lines_|?(starts_with(_, "Inst "))|((l)->l)
+    rem = lines_|?(starts_with(_, "Remv ") or starts_with(_, "Purg "))|((l)->l)
+    ({"ok": get(r, "code", 1) == 0, "install_lines": list(inst), "remove_lines": list(rem), "exit_code": get(r, "code", 1)})
+}
+
+plan_simulate_apt_remove(pkg) = {
+    r = sh(["apt-get", "-s", "purge", "-y", pkg])
+    out = get(r, "out", "")
+    lines_ = split(out, "\n")|?(trim(_) != "")
+    rem = lines_|?(starts_with(_, "Remv ") or starts_with(_, "Purg "))|((l)->l)
+    ({"ok": get(r, "code", 1) == 0, "remove_lines": list(rem), "exit_code": get(r, "code", 1)})
+}
+
+make_plan(action, target) = {
+    id = plan_id()
+    sim = {}
+    meta = {}
+    if action == "install" {
+        t = trim(target)
+        if t == "" { sim = {"ok": false, "error": "missing target"} }
+        else {
+            if contains(t, "/") or contains(t, "github.com") or starts_with(t, "github:") {
+                repo = repo_from_input(t)
+                res = github_repo_latest(repo)
+                if get(res, "ok", false) {
+                    rel = get(res, "data", {})
+                    asset = pick_deb_asset(rel, arch_norm())
+                    meta = {"repo": repo, "tag": get(rel, "tag_name", ""), "asset": if asset == none { none } else { get(asset, "name", "") }, "url": if asset == none { none } else { get(asset, "browser_download_url", "") }}
+                    sim = {"ok": asset != none, "type": "github", "message": if asset == none { "no compatible asset" } else { "asset resolved" }}
+                } else {
+                    sim = {"ok": false, "type": "github", "error": get(res, "error", "github error")}
+                }
+            } else {
+                pkg = t
+                if starts_with(t, "apt:") { pkg = drop(4, t) }
+                sim = plan_simulate_apt_install(pkg)
+                meta = {"package": pkg, "candidate": apt_candidate_version(pkg), "installed": dpkg_installed_version(pkg)}
+            }
+        }
+    }
+    if action == "remove" {
+        pkg = trim(target)
+        sim = plan_simulate_apt_remove(pkg)
+        meta = {"package": pkg, "installed": dpkg_installed_version(pkg), "tracked": source_for_pkg(pkg)}
+    }
+    if action == "upgrade" {
+        r = sh(["apt-get", "-s", "upgrade", "-y"])
+        out = get(r, "out", "")
+        lines_ = split(out, "\n")|?(trim(_) != "")
+        inst = lines_|?(starts_with(_, "Inst "))|((l)->l)
+        sim = {"ok": get(r, "code", 1) == 0, "install_lines": list(inst), "exit_code": get(r, "code", 1)}
+        meta = {"tracked_sources": len(read_sources())}
+    }
+    ({"schema": SCHEMA, "id": id, "action": action, "target": target, "status": "planned", "created_at": sh_out(["date", "-Iseconds"]), "meta": meta, "simulation": sim})
+}
+
+cmd_plan_apply(id) = {
+    if trim(id) == "" {
+        if JSON_MODE { emit_json_err("plan", "missing_id", "Missing --apply <id>") } else { > "{C_YELLOW}Usage: dbp plan --apply <id>{C_NC}" }
+        return 1
+    }
+    plan = load_plan(id)
+    if plan == none {
+        if JSON_MODE { emit_json_err("plan", "not_found", "Plan not found: {id}") } else { > "{C_RED}✖ Plan not found: {id}{C_NC}" }
+        return 1
+    }
+    action = get(plan, "action", "")
+    target = get(plan, "target", "")
+    rc = 1
+    if action == "install" { rc = cmd_install(target, true) }
+    else { if action == "remove" { rc = cmd_remove(target) }
+    else { if action == "upgrade" { rc = cmd_upgrade() }
+    else {
+        if JSON_MODE { emit_json_err("plan", "unknown_action", "Unknown plan action: {action}") } else { > "{C_RED}✖ Unknown plan action: {action}{C_NC}" }
+        return 1
+    } } }
+    if rc == 0 { remove_plan(id) }
+    if JSON_MODE { emit_json({"schema": SCHEMA, "command": "plan", "action": "apply", "id": id, "ok": rc == 0, "complete": true, "errors": []}); return 0 }
+    rc
+}
+
+# --- undo (basic) ------------------------------------------------------------
+cmd_undo(args2) = {
+    rows = read_history()
+    if len(rows) == 0 { say("{C_YELLOW}{M("history_empty")}{C_NC}"); return 0 }
+    # find last install/upgrade/remove with a repo
+    target = none
+    i = len(rows) - 1
+    while i >= 0 {
+        e = rows[i]
+        action = get(e, "action", "")
+        if (action == "install" or action == "remove" or action == "upgrade") and target == none {
+            target = e
+        }
+        i = i - 1
+    }
+    if target == none { say("{C_YELLOW}No undoable transaction found.{C_NC}"); return 1 }
+    pkg = get(target, "package", get(target, "pkg", ""))
+    repo = get(target, "repo", "")
+    ver = get(target, "version", "")
+    if repo == "" { say("{C_YELLOW}Last transaction has no GitHub repo info; cannot undo automatically.{C_NC}"); return 1 }
+    info("Undo target: {pkg} (repo {repo}, version {ver})")
+    target_repo = if ver == "" { repo } else { "{repo}@{ver}" }
+    if DRY_RUN { > "{C_YELLOW}{M("dry_run")}{C_NC} would reinstall {target_repo}"; return 0 }
+    # best-effort: reinstall the recorded version if present
+    cmd_install_github(target_repo, true)
+}
+
+# --- plan command (user-facing) -----------------------------------------------
+list_plans() = {
+    ensure_conf()
+    if not is_dir(PLAN_DIR) { return [] }
+    names = list_dir(PLAN_DIR) ?? []
+    files = list(names|?(ends_with(_, ".json")))
+    plans = files|((n)->(from_json(read_text("{PLAN_DIR}/{n}")) ?? none))|?(_ != none)
+    list(plans)
+}
+
+cmd_plan(args2) = {
+    sub = if len(args2) > 0 { args2[0] } else { "list" }
+    if sub == "--cancel" or sub == "cancel" {
+        id = if len(args2) > 1 { args2[1] } else { CANCEL_ID }
+        if trim(id) == "" {
+            if JSON_MODE { emit_json_err("plan", "missing_id", "Missing plan id") } else { say("{C_YELLOW}Usage: dbp plan --cancel <id>{C_NC}") }
+            return 1
+        }
+        p = load_plan(id)
+        if p == none {
+            if JSON_MODE { emit_json({"schema": SCHEMA, "command": "plan", "action": "cancel", "id": id, "cancelled": false, "message": "Plan not found", "complete": true, "errors": []}); return 0 }
+            say("{C_YELLOW}Plan not found: {id}{C_NC}")
+            return 1
+        }
+        remove_plan(id)
+        if JSON_MODE { emit_json({"schema": SCHEMA, "command": "plan", "action": "cancel", "id": id, "cancelled": true, "complete": true, "errors": []}); return 0 }
+        ok("Plan cancelled: {id}")
+        return 0
+    }
+    if sub == "--apply" or sub == "apply" {
+        id = if len(args2) > 1 { args2[1] } else { APPLY_ID }
+        return cmd_plan_apply(id)
+    }
+    if sub == "show" {
+        id = if len(args2) > 1 { args2[1] } else { "" }
+        p = load_plan(id)
+        if p == none {
+            if JSON_MODE { emit_json_err("plan", "not_found", "Plan not found: {id}") } else { say("{C_RED}✖ Plan not found: {id}{C_NC}") }
+            return 1
+        }
+        if JSON_MODE { emit_json({"schema": SCHEMA, "command": "plan", "action": "show", "plan": p, "complete": true, "errors": []}); return 0 }
+        say(to_json(p))
+        return 0
+    }
+    if sub == "list" {
+        plans = list_plans()
+        if JSON_MODE { emit_json({"schema": SCHEMA, "command": "plan", "action": "list", "plans": plans, "count": len(plans), "complete": true, "errors": []}); return 0 }
+        if len(plans) == 0 { say("{C_GRAY}No pending plans.{C_NC}"); return 0 }
+        say("{C_BOLD}Plans ({str(len(plans))}){C_NC}")
+        p: plans {
+            pid = get(p, "id", "")
+            pact = get(p, "action", "")
+            ptgt = get(p, "target", "")
+            pst = get(p, "status", "")
+            say("  - {pid}  {pact}  {ptgt}  {pst}")
+        }
+        return 0
+    }
+    if JSON_MODE { emit_json({"schema": SCHEMA, "command": "plan", "message": "Use --json install/remove/upgrade to create a plan, then --apply <id>.", "complete": true, "errors": []}); return 0 }
+    say("Use: dbp --json install <target>  (creates plan)")
+    say("     dbp --json plan --apply <id>")
+    say("     dbp plan --cancel <id>")
+    say("     dbp plan list|show <id>")
+    0
+}
+
+# --- main dispatch -----------------------------------------------------------
+usage_error(cmd_name) = {
+    if JSON_MODE { emit_json_err(cmd_name, "bad_usage", "Invalid or missing arguments") }
+    else { > "{C_YELLOW}{M("usage")}{C_NC}" }
+    1
+}
+
+is_mutating(cmd, args2) = {
+    if (cmd == "install" or cmd == "add" or cmd == "-a" or cmd == "-i") { return true }
+    if (cmd == "remove" or cmd == "-r") { return true }
+    if (cmd == "upgrade" or cmd == "-u" or cmd == "-U") { return true }
+    if (cmd == "pin" or cmd == "-p" or cmd == "unpin" or cmd == "-n") { return true }
+    if (cmd == "clean" or cmd == "-c" or cmd == "token" or cmd == "-t") { return true }
+    if (cmd == "undo") { return true }
+    if (cmd == "plan" and (APPLY_ID != "" or CANCEL_ID != "")) { return true }
+    if (cmd == "config" and len(args2) > 0 and args2[0] == "set") { return true }
+    false
+}
+
+run_command() = {
+    cmd = COMMAND
+    if cmd == "" {
+        # default action: update check
+        if JSON_MODE { return cmd_update("") }
+        return cmd_update("")
+    }
+
+    if is_mutating(cmd, CMD_ARGS) {
+        if not lock_acquire() {
+            if JSON_MODE { emit_json_err(cmd, "lock_busy", M("lock_busy")) } else { say("{C_RED}{M("lock_busy")}{C_NC}") }
+            return 1
+        }
+    }
+
+    # JSON unsupported guard for commands not fully JSON-wired
+    if JSON_MODE {
+        if (cmd == "search" or cmd == "-s") { return cmd_search(join(CMD_ARGS, " ")) }
+        if (cmd == "info" or cmd == "show" or cmd == "-f") { return cmd_info(FIRST_ARG) }
+        if (cmd == "inspect" or cmd == "audit" or cmd == "-I") { return cmd_inspect(FIRST_ARG) }
+        if (cmd == "list" or cmd == "-l") { return cmd_list() }
+        if (cmd == "update" or cmd == "-v") { return cmd_update(FIRST_ARG) }
+        if (cmd == "stats" or cmd == "--stats" or cmd == "-S") { return cmd_stats() }
+        if (cmd == "doctor") { return cmd_doctor() }
+        if (cmd == "history") { return cmd_history() }
+        if (cmd == "undo") { return cmd_undo(CMD_ARGS) }
+        if (cmd == "plan") {
+            if APPLY_ID != "" { return cmd_plan_apply(APPLY_ID) }
+            if CANCEL_ID != "" { return cmd_plan(concat(["--cancel", CANCEL_ID], CMD_ARGS)) }
+            return cmd_plan(CMD_ARGS)
+        }
+        if (cmd == "config") { return cmd_config(CMD_ARGS) }
+        if (cmd == "catalog") { return cmd_catalog(CMD_ARGS) }
+        if (cmd == "version" or cmd == "--version" or cmd == "-V") { return emit_json({"schema": SCHEMA, "command": "version", "version": VERSION, "complete": true, "errors": []}) }
+        if (cmd == "help" or cmd == "-h" or cmd == "--help") { return emit_json({"schema": SCHEMA, "command": "help", "version": VERSION, "complete": true, "errors": []}) }
+        # mutating commands: plan by default, apply when --apply is given
+        if (cmd == "install" or cmd == "add" or cmd == "-a" or cmd == "-i") {
+            if APPLY_ID != "" { return cmd_plan_apply(APPLY_ID) }
+            plan = make_plan("install", FIRST_ARG)
+            save_plan(plan)
+            pid = get(plan, "id", "")
+            return emit_json({"schema": SCHEMA, "command": "install", "dry_run": DRY_RUN, "target": FIRST_ARG, "plan": plan, "message": "Plan created. Re-run with --json install --apply {pid} to apply.", "complete": true, "errors": []})
+        }
+        if (cmd == "remove" or cmd == "-r") {
+            if APPLY_ID != "" { return cmd_plan_apply(APPLY_ID) }
+            plan = make_plan("remove", FIRST_ARG)
+            save_plan(plan)
+            pid = get(plan, "id", "")
+            return emit_json({"schema": SCHEMA, "command": "remove", "target": FIRST_ARG, "plan": plan, "message": "Plan created. Re-run with --json remove --apply {pid} to apply.", "complete": true, "errors": []})
+        }
+        if (cmd == "upgrade" or cmd == "-u" or cmd == "-U") {
+            if APPLY_ID != "" { return cmd_plan_apply(APPLY_ID) }
+            plan = make_plan("upgrade", "")
+            save_plan(plan)
+            pid = get(plan, "id", "")
+            return emit_json({"schema": SCHEMA, "command": "upgrade", "plan": plan, "message": "Plan created. Re-run with --json upgrade --apply {pid} to apply.", "complete": true, "errors": []})
+        }
+        emit_json_err(cmd, "unsupported", "Command not supported in --json mode in zyq port: {cmd}")
+        return 2
+    }
+
+    if (cmd == "help" or cmd == "-h" or cmd == "--help") { cmd_help(); return 0 }
+    if (cmd == "version" or cmd == "--version" or cmd == "-V") { cmd_version(); return 0 }
+    if (cmd == "search" or cmd == "-s") { return cmd_search(join(CMD_ARGS, " ")) }
+    if (cmd == "info" or cmd == "show" or cmd == "-f") { return cmd_info(FIRST_ARG) }
+    if (cmd == "inspect" or cmd == "audit" or cmd == "-I") { return cmd_inspect(FIRST_ARG) }
+    if (cmd == "install" or cmd == "add" or cmd == "-a" or cmd == "-i") { return cmd_install(FIRST_ARG, ASSUME_YES) }
+    if (cmd == "remove" or cmd == "-r") { return cmd_remove(FIRST_ARG) }
+    if (cmd == "list" or cmd == "-l") { return cmd_list() }
+    if (cmd == "update" or cmd == "-v") { return cmd_update(FIRST_ARG) }
+    if (cmd == "upgrade" or cmd == "-u" or cmd == "-U") { return cmd_upgrade() }
+    if (cmd == "pin" or cmd == "-p") { return cmd_pin(FIRST_ARG) }
+    if (cmd == "unpin" or cmd == "-n") { return cmd_unpin(FIRST_ARG) }
+    if (cmd == "stats" or cmd == "--stats" or cmd == "-S") { return cmd_stats() }
+    if (cmd == "doctor") { return cmd_doctor() }
+    if (cmd == "history") { return cmd_history() }
+    if (cmd == "undo") { return cmd_undo(CMD_ARGS) }
+    if (cmd == "plan") {
+        if APPLY_ID != "" { return cmd_plan_apply(APPLY_ID) }
+        if CANCEL_ID != "" { return cmd_plan(concat(["--cancel", CANCEL_ID], CMD_ARGS)) }
+        return cmd_plan(CMD_ARGS)
+    }
+    if (cmd == "config") { return cmd_config(CMD_ARGS) }
+    if (cmd == "catalog") { return cmd_catalog(CMD_ARGS) }
+    if (cmd == "token" or cmd == "-t") { return cmd_token(FIRST_ARG) }
+    if (cmd == "clean" or cmd == "-c") { return cmd_clean() }
+
+    say("{C_RED}{M("unknown_cmd")}: {cmd}{C_NC}")
+    say("{M("usage")}")
+    2
+}
+
+rc = run_command()
+lock_release()
+exit(rc)

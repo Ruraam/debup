@@ -245,3 +245,31 @@ If debup is useful, consider starring the repository or sharing it with Debian a
 - [BubbleTerm](https://github.com/Ruraam/BubbleTerm) — Native Wayland terminal emulator written in Rust.
 
 **Project showcase:** [Ruraam Technologies](https://ruraam.github.io/?v=2) — discover the other projects in the ecosystem.
+
+## Zyq port (experimental)
+
+A Zyq rewrite of debup is available in [`zyq/debup.zyq`](zyq/debup.zyq).
+
+### What is Zyq?
+
+[Zyq](https://github.com/Ruraam/Zyq) is a small, fast interpreted language for scripting/CLI tools (Rust-based runtime, `.zyq` scripts). This port keeps the debup workflow/CLI in Zyq while calling system tools (`apt`, `dpkg`, `curl`, `sha256sum`, etc.) through `run()`.
+
+### Install / run
+
+1. Install Zyq (see the Zyq project for builds/releases): https://github.com/Ruraam/Zyq
+2. Run the port directly with the Zyq runtime:
+
+```sh
+zyq zyq/debup.zyq --help
+zyq zyq/debup.zyq search ripgrep
+zyq zyq/debup.zyq --json stats
+```
+
+You can also make it executable:
+
+```sh
+chmod +x zyq/debup.zyq
+./zyq/debup.zyq --help
+```
+
+> Note: this is an experimental port of the core debup CLI/workflow; the original Bash version remains the reference implementation.
