@@ -254,22 +254,25 @@ A Zyq rewrite of debup is available in [`zyq/debup.zyq`](zyq/debup.zyq).
 
 [Zyq](https://github.com/Ruraam/Zyq) is a small, fast interpreted language for scripting/CLI tools (Rust-based runtime, `.zyq` scripts). This port keeps the debup workflow/CLI in Zyq while calling system tools (`apt`, `dpkg`, `curl`, `sha256sum`, etc.) through `run()`.
 
-### Install / run
+### Install
 
 1. Install Zyq (see the Zyq project for builds/releases): https://github.com/Ruraam/Zyq
-2. Run the port directly with the Zyq runtime:
+2. Install the port on your system:
 
 ```sh
-zyq zyq/debup.zyq --help
-zyq zyq/debup.zyq search ripgrep
-zyq zyq/debup.zyq --json stats
+git clone https://github.com/Ruraam/debup.git
+cd debup
+sudo install -m 755 zyq/debup.zyq /usr/local/bin/debup-zyq
 ```
 
-You can also make it executable:
+Then run it like a normal command (no long path, no manual `chmod`):
 
 ```sh
-chmod +x zyq/debup.zyq
-./zyq/debup.zyq --help
+debup-zyq --help
+debup-zyq search ripgrep
+debup-zyq --json stats
 ```
+
+To update, pull the repo and run the same `sudo install ...` command again.
 
 > Note: this is an experimental port of the core debup CLI/workflow; the original Bash version remains the reference implementation.
