@@ -275,4 +275,16 @@ debup-zyq --json stats
 
 > `zyq install` copies the script to `/usr/local/share/zyq/apps/` and creates the `debup-zyq` command in `/usr/local/bin/` (no manual path/chmod needed). To update, pull the repo and rerun the install command.
 
+### Benchmark (Bash vs Zyq)
+
+Measured on the same machine with `hyperfine --warmup 2 -r 10` (output redirected to `/dev/null`):
+
+| Command | Bash (`debup`) | Zyq (`debup-zyq`) | Result |
+|---|---:|---:|---:|
+| `help` | 47.4 ms ± 0.9 (5.9 MiB) | 7.2 ms ± 0.6 (6.3 MiB) | Zyq ~6.6x faster |
+| `--json stats` | 783.8 ms ± 31.1 (72.8 MiB) | 93.8 ms ± 1.9 (6.5 MiB) | Zyq ~8.4x faster, ~11x less RAM |
+| `--json search ripgrep` | 739.2 ms ± 6.6 (86.2 MiB) | 864.8 ms ± 74.4 (86.2 MiB) | Bash ~17% faster (Zyq more variable) |
+
+*Practical CLI benchmark (not a microbenchmark). Both implementations do not perform identical internal work on every command; on `search`, system/catalog cost dominates.*
+
 > Note: this is an experimental port of the core debup CLI/workflow; the original Bash version remains the reference implementation.
