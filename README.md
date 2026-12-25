@@ -257,15 +257,15 @@ A Zyq rewrite of debup is available in [`zyq/debup.zyq`](zyq/debup.zyq).
 ### Install
 
 1. Install Zyq (see the Zyq project for builds/releases): https://github.com/Ruraam/Zyq
-2. Install the port on your system:
+2. Install the port with Zyq:
 
 ```sh
 git clone https://github.com/Ruraam/debup.git
 cd debup
-sudo install -m 755 zyq/debup.zyq /usr/local/bin/debup-zyq
+sudo zyq install zyq/debup.zyq debup-zyq --allow-all
 ```
 
-Then run it like a normal command (no long path, no manual `chmod`):
+Then run it like a normal command:
 
 ```sh
 debup-zyq --help
@@ -273,6 +273,6 @@ debup-zyq search ripgrep
 debup-zyq --json stats
 ```
 
-To update, pull the repo and run the same `sudo install ...` command again.
+> `zyq install` copies the script to `/usr/local/share/zyq/apps/` and creates the `debup-zyq` command in `/usr/local/bin/` (no manual path/chmod needed). To update, pull the repo and rerun the install command.
 
 > Note: this is an experimental port of the core debup CLI/workflow; the original Bash version remains the reference implementation.
