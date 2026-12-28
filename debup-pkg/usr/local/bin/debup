@@ -520,12 +520,14 @@ debup_sources_rewrite() {
 debup_sources_summary() {
     DEBUP_SOURCES_COUNT=0
     DEBUP_SOURCES_NAMES=""
+    DEBUP_SOURCES_NAMES_JSON="[]"
     local file="$1" line="" name=""
     while IFS= read -r line || [[ -n "$line" ]]; do
         debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue; return 1; }
         [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
         DEBUP_SOURCES_COUNT=$((DEBUP_SOURCES_COUNT + 1))
         name="$DEBUP_SOURCE_PACKAGE"
+        DEBUP_SOURCES_NAMES_JSON="$(jq -cn --argjson names "$DEBUP_SOURCES_NAMES_JSON" --arg name "$name" '$names + [$name]')"
         if [[ -z "$DEBUP_SOURCES_NAMES" ]]; then DEBUP_SOURCES_NAMES="$name"; else DEBUP_SOURCES_NAMES+=", $name"; fi
     done < "$file"
 }
@@ -1830,8 +1832,9 @@ debup_stats() {
     local gh_total=0
     local gh_pkgs=""
     if [ -f "$SOURCES_FILE" ] && [ -s "$SOURCES_FILE" ]; then
-        gh_total=$(grep -vc '^[[:space:]]*#' "$SOURCES_FILE" 2>/dev/null || true)
-        gh_pkgs=$(grep -v '^[[:space:]]*#' "$SOURCES_FILE" | cut -d'|' -f1 | paste -sd ", " - 2>/dev/null)
+        debup_sources_summary "$SOURCES_FILE" || return 1
+        gh_total="$DEBUP_SOURCES_COUNT"
+        gh_pkgs="$DEBUP_SOURCES_NAMES"
     fi
     printf " ${BOLD}%-30s${NC} : %s" "${MSG_STATS_GH_TOTAL:-Managed GitHub packages}" "${GREEN}${gh_total}${NC}"
     [ -n "$gh_pkgs" ] && printf " ${GRAY}(${gh_pkgs})${NC}"
@@ -2654,8 +2657,9 @@ debup_stats_json() {
     local tracked_names_json="[]"
     local tracked_count=0
     if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
-        tracked_names_json="$(grep -v '^[[:space:]]*#' "$SOURCES_FILE" | cut -d'|' -f1 | jq -R -s 'split("\n") | map(select(length > 0))')"
-        tracked_count="$(grep -vc '^[[:space:]]*#' "$SOURCES_FILE" 2>/dev/null || true)"
+        debup_sources_summary "$SOURCES_FILE" || return 1
+        tracked_names_json="$DEBUP_SOURCES_NAMES_JSON"
+        tracked_count="$DEBUP_SOURCES_COUNT"
     fi
     local pinned_count=0
     pinned_count="$(apt-mark showhold 2>/dev/null | wc -l | tr -d ' ')"
