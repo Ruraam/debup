@@ -540,7 +540,7 @@ grep -q 'invalid source entry' "$OUT_FILE" || fail "text list hid a malformed so
 run_json --json list
 [[ "$JSON_RC" -eq 1 ]] || fail "JSON list did not fail closed on a malformed source entry"
 jq_assert '.complete == false and any(.errors[]; .source == "sources")' "JSON list reports malformed source entries"
-printf 'debup|Ruraam/debup|arm64\\ntermscp|veeso/termscp|arm64\\n' > "$TEST_DIR/etc/debup/sources.list"
+printf 'debup|Ruraam/debup|arm64\ntermscp|veeso/termscp|arm64\n' > "$TEST_DIR/etc/debup/sources.list"
 
 # --- updates (dry) ---------------------------------------------------------------
 run_json --json -d update
