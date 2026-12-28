@@ -5127,9 +5127,14 @@ case "$1" in
         fi
         printf "${YELLOW}%-25s %-35s %s${NC}\n" "$MSG_COL_PACKAGE" "$MSG_COL_REPO" "$MSG_COL_STATUS"
         printf "${GRAY}%-25s %-35s %s${NC}\n" "-------" "----------" "------"
-        while IFS='|' read -r pkg repo || [ -n "$pkg" ]; do
-            [[ "$pkg" =~ ^#.* ]] && continue
-            [ -z "$pkg" ] && continue
+        while IFS= read -r source_line || [[ -n "$source_line" ]]; do
+            if ! debup_sources_parse_line "$source_line"; then
+                [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+                printf '  %s %s\n' "$source_line" "${RED}invalid source entry: ${DEBUP_SOURCE_DETAIL}${NC}"
+                continue
+            fi
+            [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+            pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
             status="${GREEN}${MSG_STATUS_ACTIVE}${NC}"
             if apt-mark showhold 2>/dev/null | grep -qx "$pkg"; then
                 status="${YELLOW}${MSG_STATUS_PINNED}${NC}"
