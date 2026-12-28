@@ -398,12 +398,12 @@ debup_track_repo_update() {
     TRACK_NEW_REPO=""
     TRACK_CHANGED=false
     [[ -n "$pkg" && -n "$new_repo" && -f "$SOURCES_FILE" ]] || return 0
-    TRACK_OLD_REPO="$(awk -F'|' -v package="$pkg" '$1 == package { print $2; exit }' "$SOURCES_FILE")"
+    TRACK_OLD_REPO="$(debup_sources_find_repo "$pkg" "$SOURCES_FILE")" || return 1
     [[ -n "$TRACK_OLD_REPO" ]] || return 0
     [[ "$TRACK_OLD_REPO" != "$new_repo" ]] || return 0
     local tmp=""
     tmp="$(mktemp "${TEMP_DIR}/debup-track.XXXXXX")" || return 1
-    if ! awk -F'|' -v package="$pkg" -v repo="$new_repo" 'BEGIN { OFS = "|" } $1 == package { $2 = repo } { print }' "$SOURCES_FILE" > "$tmp" ||
+    if ! debup_sources_rewrite "$SOURCES_FILE" "$tmp" "$pkg" "$new_repo" ||
        ! atomic_replace_sources "$tmp"; then
         rm -f -- "$tmp"
         return 1
@@ -482,8 +482,8 @@ debup_sources_normalize_file() {
     local input="$1" output="$2" line="" rc=0
     : > "$output" || return 1
     while IFS= read -r line || [[ -n "$line" ]]; do
-        debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\\n' "$line" >> "$output"; continue; }; rc=1; continue; }
-        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\\n' "$line" >> "$output"; continue; }
+        debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\n' "$line" >> "$output"; continue; }; rc=1; continue; }
+        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\n' "$line" >> "$output"; continue; }
         printf '%s|%s\n' "$DEBUP_SOURCE_PACKAGE" "$DEBUP_SOURCE_REPO" >> "$output" || return 1
     done < "$input"
     return "$rc"
@@ -511,10 +511,10 @@ debup_sources_rewrite() {
     local input="$1" output="$2" wanted="$3" replacement="${4:-}" line=""
     : > "$output" || return 1
     while IFS= read -r line || [[ -n "$line" ]]; do
-        debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\\n' "$line" >> "$output"; continue; }; return 1; }
-        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\\n' "$line" >> "$output"; continue; }
-        [[ "$DEBUP_SOURCE_PACKAGE" == "$wanted" ]] || { printf '%s|%s\\n' "$DEBUP_SOURCE_PACKAGE" "$DEBUP_SOURCE_REPO" >> "$output"; continue; }
-        [[ -n "$replacement" ]] && printf '%s|%s\\n' "$DEBUP_SOURCE_PACKAGE" "$replacement" >> "$output"
+        debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\n' "$line" >> "$output"; continue; }; return 1; }
+        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\n' "$line" >> "$output"; continue; }
+        [[ "$DEBUP_SOURCE_PACKAGE" == "$wanted" ]] || { printf '%s|%s\n' "$DEBUP_SOURCE_PACKAGE" "$DEBUP_SOURCE_REPO" >> "$output"; continue; }
+        [[ -n "$replacement" ]] && printf '%s|%s\n' "$DEBUP_SOURCE_PACKAGE" "$replacement" >> "$output"
     done < "$input"
 }
 debup_sources_summary() {
