@@ -1750,7 +1750,12 @@ debup_check_updates() {
     local gh_upgrades=()
     local gh_check_failed=0
     while IFS= read -r source_line <&3 || [[ -n "$source_line" ]]; do
-        debup_sources_parse_line "$source_line" || continue
+        if ! debup_sources_parse_line "$source_line"; then
+            [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+            printf "⚠ Invalid tracked source entry: %s (%s)\\n" "$source_line" "$DEBUP_SOURCE_DETAIL" >&2
+            gh_check_failed=1
+            continue
+        fi
         [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
         pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
         [[ "$pkg" =~ ^#.* ]] && continue
@@ -2598,7 +2603,12 @@ debup_updates_json() {
     if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
         local pkg="" repo=""
         while IFS= read -r source_line || [[ -n "$source_line" ]]; do
-            debup_sources_parse_line "$source_line" || continue
+            if ! debup_sources_parse_line "$source_line"; then
+                [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+                complete=false
+                [[ -n "$github_error" ]] || github_error="Invalid tracked source entry: $DEBUP_SOURCE_DETAIL"
+                continue
+            fi
             [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
             pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
             [[ "$pkg" =~ ^# ]] && continue
