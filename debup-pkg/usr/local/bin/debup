@@ -398,7 +398,7 @@ debup_track_repo_update() {
     TRACK_NEW_REPO=""
     TRACK_CHANGED=false
     [[ -n "$pkg" && -n "$new_repo" && -f "$SOURCES_FILE" ]] || return 0
-    TRACK_OLD_REPO="$(debup_sources_find_repo "$pkg" "$SOURCES_FILE")" || return 1
+    TRACK_OLD_REPO="$(debup_sources_find_repo "$pkg" "$SOURCES_FILE")" || TRACK_OLD_REPO=""
     [[ -n "$TRACK_OLD_REPO" ]] || return 0
     [[ "$TRACK_OLD_REPO" != "$new_repo" ]] || return 0
     local tmp=""
