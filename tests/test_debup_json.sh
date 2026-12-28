@@ -16,7 +16,7 @@ cp -a "${ROOT_DIR}/debup-pkg/usr/local/share" "$TEST_DIR/tree/usr/local/"
 sed "s|/etc/debup|$TEST_DIR/etc/debup|g" "${ROOT_DIR}/debup-pkg/usr/local/bin/dbp" > "$TEST_DIR/tree/usr/local/bin/dbp"
 chmod 0755 "$TEST_DIR/tree/usr/local/bin/dbp"
 DBP_COPY="$TEST_DIR/tree/usr/local/bin/dbp"
-printf 'debup|Ruraam/debup\ntermscp|veeso/termscp\n' > "$TEST_DIR/etc/debup/sources.list"
+printf 'debup|Ruraam/debup|arm64\ntermscp|veeso/termscp|arm64\n' > "$TEST_DIR/etc/debup/sources.list"
 : > "$TEST_DIR/etc/debup/.keep"
 
 make_fixture_deb() {
@@ -517,11 +517,30 @@ jq_assert '.data.latest_version == "2.72.0" and .data.stars == 25650 and (.data.
 jq_assert '.data.system_architecture == "" or (.data.system_architecture | length > 0)' "info architecture present"
 
 # --- list (tracked fixture) -----------------------------------------------------
+# Cross-engine format fixture: this is the canonical two-field line emitted
+# by the corrected ZYQ writer, consumed here by the Bash implementation.
+cp "$ROOT_DIR/tests/fixtures/sources-list-f1-zyq-output.txt" "$TEST_DIR/etc/debup/sources.list"
+run_json --json list
+[[ "$JSON_RC" -eq 0 ]] || fail "canonical ZYQ-format fixture list exit code"
+jq_assert '.packages | length == 2' "canonical ZYQ-format fixture is readable by Bash"
+# Legacy three-field rows remain readable by Bash; the architecture suffix is
+# ignored for repository lookup and reported as a non-blocking doctor warning.
+printf 'debup|Ruraam/debup|arm64\ntermscp|veeso/termscp|arm64\n' > "$TEST_DIR/etc/debup/sources.list"
 run_json --json list
 [[ "$JSON_RC" -eq 0 ]] || fail "list exit code"
 jq_assert '.packages | length == 2' "list length"
 jq_assert '.packages[] | select(.package == "termscp") | .state == "update_available" and .latest_version == "1.2.4"' "list termscp state"
 jq_assert '.packages[] | select(.package == "debup") | .state == "up_to_date"' "list debup state"
+jq_assert '.packages[] | select(.package == "termscp") | .repo == "veeso/termscp"' "legacy source repo must not contain architecture suffix"
+
+# Malformed non-comment rows must be visible in text and make JSON list incomplete.
+printf 'not-a-valid-source-row\n' > "$TEST_DIR/etc/debup/sources.list"
+run_text /dev/null list
+grep -q 'invalid source entry' "$OUT_FILE" || fail "text list hid a malformed source entry"
+run_json --json list
+[[ "$JSON_RC" -eq 1 ]] || fail "JSON list did not fail closed on a malformed source entry"
+jq_assert '.complete == false and any(.errors[]; .source == "sources")' "JSON list reports malformed source entries"
+printf 'debup|Ruraam/debup|arm64\ntermscp|veeso/termscp|arm64\n' > "$TEST_DIR/etc/debup/sources.list"
 
 # --- updates (dry) ---------------------------------------------------------------
 run_json --json -d update
@@ -575,6 +594,7 @@ run_json --json undo
 run_json --json doctor
 [[ "$JSON_RC" -eq 0 ]] || fail "doctor exit code"
 jq_assert '[.checks[].name] | index("dpkg_audit") != null and index("sources_list") != null and index("catalog") != null and index("history") != null' "doctor checks present"
+jq_assert '.checks[] | select(.name == "sources_list") | .status == "warn" and .code == "sources_legacy_arch" and (.detail | contains("2 legacy architecture suffix(es)"))' "doctor accepts legacy architecture suffixes without failing"
 jq_assert '.checks[] | select(.name == "github_api") | .detail | contains("4999")' "doctor quota detail"
 jq_assert '.checks[] | select(.name == "history") | .detail | contains("apt_purge_failed")' "doctor history failure detail"
 
@@ -1115,7 +1135,7 @@ jq_assert '.errors[0].code == "package_held"' "held apply envelope"
 [[ -f "$TEST_DIR/plans/$held_plan_id.json" ]] || fail "held apply deleted the plan"
 FAKE_HELD_PACKAGES=""
 
-printf 'termscp|veeso/termscp\n' >> "$TEST_DIR/etc/debup/sources.list"
+printf 'termscp|veeso/termscp|arm64\n' >> "$TEST_DIR/etc/debup/sources.list"
 FAKE_HELD_PACKAGES="termscp"
 run_json --json upgrade
 [[ "$JSON_RC" -eq 0 ]] || fail "upgrade plan with held package exit code $JSON_RC"
@@ -1131,7 +1151,7 @@ FAKE_HELD_PACKAGES=""
 run_json --json plan --cancel "$upgrade_plan_id"
 
 # Reinstalling from another repository moves the tracking entry (text).
-sed -i 's#^termscp|veeso/termscp$#termscp|oldowner/termscp#' "$TEST_DIR/etc/debup/sources.list"
+sed -i 's#^termscp|veeso/termscp|arm64$#termscp|oldowner/termscp|arm64#' "$TEST_DIR/etc/debup/sources.list"
 run_text /dev/null install veeso/termscp -y
 [[ "$TEXT_RC" -eq 0 ]] || fail "text reinstall from another repo exit code $TEXT_RC"
 grep -q 'Tracking termscp moved from oldowner/termscp to veeso/termscp' "$OUT_FILE" || fail "text reinstall did not report the tracking move"
@@ -1141,7 +1161,7 @@ jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR
 
 # Same move through the JSON apply, reported in the envelope.
 reset_dpkg_state
-sed -i 's#^termscp|veeso/termscp$#termscp|oldowner/termscp#' "$TEST_DIR/etc/debup/sources.list"
+sed -i 's#^termscp|veeso/termscp$#termscp|oldowner/termscp|arm64#' "$TEST_DIR/etc/debup/sources.list"
 run_json --json install veeso/termscp
 json_track_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
 run_json --json install --apply "$json_track_plan"
@@ -1386,7 +1406,7 @@ FAKE_BAD_TAG=1
 run_json --json upgrade
 [[ "$JSON_RC" -eq 1 ]] || fail "incomplete upgrade plan exit code $JSON_RC"
 jq_assert '.complete == false and .plan.complete == false' "incomplete upgrade envelope"
-jq_assert '.plan.subplan_errors | contains("termscp") and contains("ghostpkg") and contains("malformed") and contains("fastfetch")' "incomplete upgrade causes must be named"
+jq_assert '.plan.subplan_errors | contains("termscp") and contains("ghostpkg") and contains("invalid sources entry") and contains("expected package|owner/repo") and contains("fastfetch")' "incomplete upgrade causes must be named"
 incomplete_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
 apt_before="$(count_lines "$TEST_DIR/apt.log")"
 run_json --json upgrade --apply "$incomplete_id"
