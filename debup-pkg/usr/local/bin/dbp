@@ -1752,7 +1752,7 @@ debup_check_updates() {
     while IFS= read -r source_line <&3 || [[ -n "$source_line" ]]; do
         if ! debup_sources_parse_line "$source_line"; then
             [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
-            printf "⚠ Invalid tracked source entry: %s (%s)\\n" "$source_line" "$DEBUP_SOURCE_DETAIL" >&2
+            printf "⚠ Invalid tracked source entry: %s (%s)\n" "$source_line" "$DEBUP_SOURCE_DETAIL" >&2
             gh_check_failed=1
             continue
         fi
@@ -5146,7 +5146,7 @@ case "$1" in
         while IFS= read -r source_line <&3 || [[ -n "$source_line" ]]; do
         if ! debup_sources_parse_line "$source_line"; then
             [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
-            printf "⚠ Invalid tracked source entry: %s (%s)\\n" "$source_line" "$DEBUP_SOURCE_DETAIL" >&2
+            printf "⚠ Invalid tracked source entry: %s (%s)\n" "$source_line" "$DEBUP_SOURCE_DETAIL" >&2
             failed_count=$((failed_count + 1))
             continue
         fi
