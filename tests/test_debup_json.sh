@@ -16,7 +16,7 @@ cp -a "${ROOT_DIR}/debup-pkg/usr/local/share" "$TEST_DIR/tree/usr/local/"
 sed "s|/etc/debup|$TEST_DIR/etc/debup|g" "${ROOT_DIR}/debup-pkg/usr/local/bin/dbp" > "$TEST_DIR/tree/usr/local/bin/dbp"
 chmod 0755 "$TEST_DIR/tree/usr/local/bin/dbp"
 DBP_COPY="$TEST_DIR/tree/usr/local/bin/dbp"
-printf 'debup|Ruraam/debup\ntermscp|veeso/termscp\n' > "$TEST_DIR/etc/debup/sources.list"
+printf 'debup|Ruraam/debup|arm64\ntermscp|veeso/termscp|arm64\n' > "$TEST_DIR/etc/debup/sources.list"
 : > "$TEST_DIR/etc/debup/.keep"
 
 make_fixture_deb() {
@@ -517,11 +517,14 @@ jq_assert '.data.latest_version == "2.72.0" and .data.stars == 25650 and (.data.
 jq_assert '.data.system_architecture == "" or (.data.system_architecture | length > 0)' "info architecture present"
 
 # --- list (tracked fixture) -----------------------------------------------------
+# Legacy three-field rows remain readable by Bash; the architecture suffix is
+# ignored for repository lookup and reported as a non-blocking doctor warning.
 run_json --json list
 [[ "$JSON_RC" -eq 0 ]] || fail "list exit code"
 jq_assert '.packages | length == 2' "list length"
 jq_assert '.packages[] | select(.package == "termscp") | .state == "update_available" and .latest_version == "1.2.4"' "list termscp state"
 jq_assert '.packages[] | select(.package == "debup") | .state == "up_to_date"' "list debup state"
+jq_assert '.packages[] | select(.package == "termscp") | .repo == "veeso/termscp"' "legacy source repo must not contain architecture suffix"
 
 # --- updates (dry) ---------------------------------------------------------------
 run_json --json -d update
@@ -575,6 +578,7 @@ run_json --json undo
 run_json --json doctor
 [[ "$JSON_RC" -eq 0 ]] || fail "doctor exit code"
 jq_assert '[.checks[].name] | index("dpkg_audit") != null and index("sources_list") != null and index("catalog") != null and index("history") != null' "doctor checks present"
+jq_assert '.checks[] | select(.name == "sources_list") | .status == "warn" and .code == "sources_legacy_arch" and (.detail | contains("2 legacy architecture suffixes"))' "doctor accepts legacy architecture suffixes without failing"
 jq_assert '.checks[] | select(.name == "github_api") | .detail | contains("4999")' "doctor quota detail"
 jq_assert '.checks[] | select(.name == "history") | .detail | contains("apt_purge_failed")' "doctor history failure detail"
 
