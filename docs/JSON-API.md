@@ -20,6 +20,22 @@ example DebAI-Launcher) never parse terminal text. Text mode without
 - Additive fields may be added within schema 1; removing or renaming
   fields, or changing their types, requires schema 2.
 
+### Tracked GitHub source file
+
+`/etc/debup/sources.list` has one canonical record format:
+`package|owner/repo` (exactly two fields). Architecture is not stored in
+this file; compatible release assets are selected at probe/install time
+against the running system architecture.
+
+For compatibility, Bash and ZYQ readers accept a legacy
+`package|owner/repo|arch` record when its first two fields are valid and
+the suffix is a single non-empty architecture token. The suffix is ignored
+for repository lookup. Bash doctor reports legacy records as a non-blocking
+`sources_legacy_arch` warning; the next atomic Bash write normalizes valid
+records to the two-field format. Other malformed records are refused and
+must not be silently treated as active. The ZYQ writer emits only the
+canonical two-field format.
+
 ## Commands in schema 1
 
 | Command | JSON form | Notes |
