@@ -3691,7 +3691,7 @@ debup_remove_simulate() {
         return 1
     fi
     if [[ -f "$SOURCES_FILE" ]]; then
-        REMOVE_REPO="$(awk -F'|' -v package="$target" '$1 == package { print $2; exit }' "$SOURCES_FILE")"
+        REMOVE_REPO="$(debup_sources_find_repo "$target" "$SOURCES_FILE")"
     fi
     return 0
 }
@@ -3804,10 +3804,10 @@ debup_tx_apply_remove_plan() {
         return 1
     fi
     debup_tx_event "recording"
-    if [[ -f "$SOURCES_FILE" ]] && awk -F'|' -v package="$package_name" '$1 == package { found = 1 } END { exit !found }' "$SOURCES_FILE"; then
+    if [[ -f "$SOURCES_FILE" ]] && debup_sources_has_package "$package_name" "$SOURCES_FILE"; then
         local tmp_sources=""
         tmp_sources="$(mktemp "${TEMP_DIR}/debup-tx-sources.XXXXXX")"
-        if awk -F'|' -v package="$package_name" '$1 != package' "$SOURCES_FILE" > "$tmp_sources" && atomic_replace_sources "$tmp_sources"; then
+        if debup_sources_rewrite "$SOURCES_FILE" "$tmp_sources" "$package_name" && atomic_replace_sources "$tmp_sources"; then
             rm -f -- "$tmp_sources"
         else
             rm -f -- "$tmp_sources"
@@ -4238,7 +4238,7 @@ debup_tx_update_single_json() {
         return 1
     fi
     local repo=""
-    repo="$(awk -F'|' -v package="$pkg" '$1 == package { print $2; exit }' "$SOURCES_FILE")"
+    repo="$(debup_sources_find_repo "$pkg" "$SOURCES_FILE")"
     if [[ -z "$repo" ]]; then
         debup_tx_error_envelope "update" "plan" "package $pkg is not tracked by Debup" "not_tracked"
         return 1
@@ -4829,14 +4829,14 @@ debup_remove() {
         debup_history_log "remove" "$PKG" "$REMOVE_REPO" "" "$REMOVE_OLD_VERSION" "" "false" "apt_purge_failed"
         return 1
     fi
-    if [ -f "$SOURCES_FILE" ] && awk -F'|' -v package="$PKG" '$1 == package { found = 1 } END { exit !found }' "$SOURCES_FILE"; then
+    if [ -f "$SOURCES_FILE" ] && debup_sources_has_package "$PKG" "$SOURCES_FILE"; then
         local tmp_sources
         tmp_sources=$(mktemp "${TEMP_DIR}/sources.XXXXXX") || {
             echo -e "${RED}✖ Failed to create a source-list staging file.${NC}" >&2
             return 1
         }
 
-        if ! awk -F'|' -v package="$PKG" '$1 != package' "$SOURCES_FILE" > "$tmp_sources"; then
+        if ! debup_sources_rewrite "$SOURCES_FILE" "$tmp_sources" "$PKG"; then
             rm -f -- "$tmp_sources"
             echo -e "${RED}✖ Failed to filter the existing source list.${NC}" >&2
             return 1
