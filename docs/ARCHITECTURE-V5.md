@@ -23,9 +23,17 @@ in part; the transaction and JSON sections were extended by lots B–D.
     checksum verification.
   - `json.sh` — JSON emission primitives for schema 1.
   - `locales/*.sh` — UI text.
-- State: `/etc/debup/sources.list` (tracked packages),
-  `/etc/debup/debup.conf` and `~/.config/debup/token` (0600),
+- State: `/etc/debup/sources.list` (tracked packages; canonical
+  record format is exactly `package|owner/repo`, with no architecture
+  column), `/etc/debup/debup.conf` and `~/.config/debup/token` (0600),
   `~/.cache/debup/api` (0700/0600, ETag-less TTL cache today).
+- Existing three-field records `package|owner/repo|arch` are read
+  compatibly as legacy entries; the architecture suffix is ignored because
+  asset compatibility is selected from the current system architecture.
+  Doctor reports these entries as a non-blocking normalization warning.
+  The next atomic source-list write normalizes valid entries to two fields;
+  malformed records are refused rather than silently discarded. Bash and
+  the experimental ZYQ port share this two-field write contract.
 
 ## Target modules (incremental, compatibility-first)
 
