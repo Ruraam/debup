@@ -82,3 +82,7 @@ Choisir, par décision de Rom, l'une des deux voies — pas les deux à moitié 
 **Ensuite seulement** : qualification 5.1.0 sur la base corrigée, avec sa décision séparée habituelle (tag, release, installeur épinglé mis à jour, preuve D4 réelle à la release).
 
 Aucun de ces lots n'est lancé par cet audit ; chacun attend le GO de Rom, et l'exécutant désigné pour le code et la CI est ChatGPT, Muse gardant architecture et vérification.
+
+## Correction du 2026-12-28 — arbitrage de Rom sur le format
+
+Rom a arbitré contre la recommandation initiale ci-dessus : on garde le `sources.list` d'origine, format canonique `package|owner/repo` à deux champs, sans troisième champ architecture — Debup filtre déjà les architectures à la sélection d'asset (`get_arch_regex`, `filter_compatible_debs`). C'est le port ZYQ qui s'aligne sur le format Bash. Le lot F1 est donc redéfini : écriture ZYQ au format d'origine, lecture tolérante des lignes héritées `|arch` déjà présentes sur les appareils (suivi préservé, normalisation à la prochaine écriture, doctor non bloquant), parseur Bash unique, liste texte honnête, fixture croisée Bash↔ZYQ. Mandat : `docs/audits/mandat-chatgpt-lot-f1-sources-list-2026-12-28.md`.
