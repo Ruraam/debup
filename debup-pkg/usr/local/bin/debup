@@ -2493,7 +2493,12 @@ debup_list_json() {
     if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
         local pkg="" repo=""
         while IFS= read -r source_line || [[ -n "$source_line" ]]; do
-            debup_sources_parse_line "$source_line" || continue
+            if ! debup_sources_parse_line "$source_line"; then
+                [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+                complete=false
+                debup_json_error "sources" "Invalid tracked source entry: $DEBUP_SOURCE_DETAIL"
+                continue
+            fi
             [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
             pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
             [[ "$pkg" =~ ^# ]] && continue
@@ -3921,10 +3926,13 @@ debup_tx_build_upgrade_plan() {
     if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
         local pkg="" repo=""
         while IFS= read -r source_line || [[ -n "$source_line" ]]; do
-            debup_sources_parse_line "$source_line" || continue
+            if ! debup_sources_parse_line "$source_line"; then
+                [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+                sub_errors="${sub_errors}invalid sources entry: ${DEBUP_SOURCE_DETAIL}; "
+                continue
+            fi
             [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
             pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
-            [[ "$pkg" =~ ^# ]] && continue
             if [[ -z "$pkg" && -z "$repo" ]]; then
                 continue
             fi
@@ -5126,10 +5134,14 @@ case "$1" in
         current_count=0
 
         while IFS= read -r source_line <&3 || [[ -n "$source_line" ]]; do
-        debup_sources_parse_line "$source_line" || continue
+        if ! debup_sources_parse_line "$source_line"; then
+            [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+            printf "⚠ Invalid tracked source entry: %s (%s)\\n" "$source_line" "$DEBUP_SOURCE_DETAIL" >&2
+            failed_count=$((failed_count + 1))
+            continue
+        fi
         [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
         pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
-            [[ "$pkg" =~ ^#.* ]] && continue
             [ -z "$pkg" ] && continue
             if grep -qxF -- "$pkg" <<< "$upgrade_held_list"; then
                 continue
