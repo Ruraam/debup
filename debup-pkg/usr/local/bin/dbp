@@ -360,6 +360,14 @@ atomic_replace_sources() {
         echo -e "${RED}✖ Source-list staging file is missing.${NC}" >&2
         return 1
     fi
+    local normalized_file=""
+    normalized_file="$(mktemp "${TEMP_DIR}/debup-sources-normalized.XXXXXX")" || return 1
+    if ! debup_sources_normalize_file "$content_file" "$normalized_file"; then
+        rm -f -- "$normalized_file"
+        echo -e "${RED}✖ Refusing to write an invalid source list.${NC}" >&2
+        return 1
+    fi
+    content_file="$normalized_file"
 
     destination_tmp=$($ELEVATE mktemp "${CONF_DIR}/.sources.list.XXXXXX") || {
         echo -e "${RED}✖ Failed to create a temporary source-list file.${NC}" >&2
@@ -434,6 +442,51 @@ debup_valid_package_name() {
 
 debup_valid_repo_slug() {
     [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]
+}
+
+# Canonical sources.list format: package|owner/repo. Legacy three-field
+# entries are accepted for reading and normalized on the next write.
+DEBUP_SOURCE_PACKAGE=""
+DEBUP_SOURCE_REPO=""
+DEBUP_SOURCE_STATUS=""
+DEBUP_SOURCE_DETAIL=""
+debup_sources_parse_line() {
+    local line="${1:-}" extra=""
+    DEBUP_SOURCE_PACKAGE="" DEBUP_SOURCE_REPO="" DEBUP_SOURCE_STATUS="invalid" DEBUP_SOURCE_DETAIL="malformed source entry"
+    [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && { DEBUP_SOURCE_STATUS="skip"; return 0; }
+    if [[ "$line" == *"|"* ]]; then
+        DEBUP_SOURCE_PACKAGE="${line%%|*}"
+        extra="${line#*|}"
+        DEBUP_SOURCE_REPO="${extra%%|*}"
+        if [[ "$extra" == *"|"* ]]; then
+            extra="${extra#*|}"
+            [[ "$extra" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && "$extra" != *"|"* ]] || { DEBUP_SOURCE_DETAIL="unsupported legacy architecture suffix"; return 1; }
+            DEBUP_SOURCE_STATUS="legacy"
+            DEBUP_SOURCE_DETAIL="legacy architecture suffix will be normalized"
+        else
+            DEBUP_SOURCE_STATUS="canonical"
+            DEBUP_SOURCE_DETAIL="canonical source entry"
+        fi
+    else
+        DEBUP_SOURCE_DETAIL="expected package|owner/repo"
+        return 1
+    fi
+    if ! debup_valid_package_name "$DEBUP_SOURCE_PACKAGE" || ! debup_valid_repo_slug "$DEBUP_SOURCE_REPO"; then
+        DEBUP_SOURCE_STATUS="invalid"
+        DEBUP_SOURCE_DETAIL="invalid package name or owner/repo slug"
+        return 1
+    fi
+    return 0
+}
+debup_sources_normalize_file() {
+    local input="$1" output="$2" line="" rc=0
+    : > "$output" || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue; rc=1; continue; }
+        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+        printf '%s|%s\\n' "$DEBUP_SOURCE_PACKAGE" "$DEBUP_SOURCE_REPO" >> "$output" || return 1
+    done < "$input"
+    return "$rc"
 }
 
 run_apt_styled() {
@@ -1653,7 +1706,10 @@ debup_check_updates() {
 
     local gh_upgrades=()
     local gh_check_failed=0
-    while IFS='|' read -u 3 -r pkg repo || [ -n "$pkg" ]; do
+    while IFS= read -r source_line <&3 || [[ -n "$source_line" ]]; do
+        debup_sources_parse_line "$source_line" || continue
+        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+        pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
         [[ "$pkg" =~ ^#.* ]] && continue
         [ -z "$pkg" ] && continue
 
@@ -2392,7 +2448,10 @@ debup_list_json() {
     done < <(apt-mark showhold 2>/dev/null)
     if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
         local pkg="" repo=""
-        while IFS='|' read -r pkg repo || [[ -n "$pkg" ]]; do
+        while IFS= read -r source_line || [[ -n "$source_line" ]]; do
+            debup_sources_parse_line "$source_line" || continue
+            [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+            pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
             [[ "$pkg" =~ ^# ]] && continue
             [[ -n "$pkg" && -n "$repo" ]] || continue
             local repo_path=""
@@ -2489,7 +2548,10 @@ debup_updates_json() {
     : > "$gh_file"
     if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
         local pkg="" repo=""
-        while IFS='|' read -r pkg repo || [[ -n "$pkg" ]]; do
+        while IFS= read -r source_line || [[ -n "$source_line" ]]; do
+            debup_sources_parse_line "$source_line" || continue
+            [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+            pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
             [[ "$pkg" =~ ^# ]] && continue
             [[ -n "$pkg" && -n "$repo" ]] || continue
             local repo_path=""
@@ -3813,7 +3875,10 @@ debup_tx_build_upgrade_plan() {
     local sub_errors=""
     if [[ -f "$SOURCES_FILE" && -s "$SOURCES_FILE" ]]; then
         local pkg="" repo=""
-        while IFS='|' read -r pkg repo || [[ -n "$pkg" ]]; do
+        while IFS= read -r source_line || [[ -n "$source_line" ]]; do
+            debup_sources_parse_line "$source_line" || continue
+            [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+            pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
             [[ "$pkg" =~ ^# ]] && continue
             if [[ -z "$pkg" && -z "$repo" ]]; then
                 continue
@@ -4283,7 +4348,10 @@ debup_config_data_json() {
     local tracked_count=0
     if [[ -f "$SOURCES_FILE" ]]; then
         local pkg="" repo=""
-        while IFS='|' read -r pkg repo || [[ -n "$pkg" ]]; do
+        while IFS= read -r source_line || [[ -n "$source_line" ]]; do
+            debup_sources_parse_line "$source_line" || continue
+            [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+            pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
             [[ "$pkg" =~ ^# ]] && continue
             [[ -n "$pkg" && -n "$repo" ]] || continue
             tracked_count=$((tracked_count + 1))
@@ -5012,7 +5080,10 @@ case "$1" in
         canceled_count=0
         current_count=0
 
-        while IFS='|' read -u 3 -r pkg repo || [ -n "$pkg" ]; do
+        while IFS= read -r source_line <&3 || [[ -n "$source_line" ]]; do
+        debup_sources_parse_line "$source_line" || continue
+        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+        pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
             [[ "$pkg" =~ ^#.* ]] && continue
             [ -z "$pkg" ] && continue
             if grep -qxF -- "$pkg" <<< "$upgrade_held_list"; then
@@ -5056,9 +5127,14 @@ case "$1" in
         fi
         printf "${YELLOW}%-25s %-35s %s${NC}\n" "$MSG_COL_PACKAGE" "$MSG_COL_REPO" "$MSG_COL_STATUS"
         printf "${GRAY}%-25s %-35s %s${NC}\n" "-------" "----------" "------"
-        while IFS='|' read -r pkg repo || [ -n "$pkg" ]; do
-            [[ "$pkg" =~ ^#.* ]] && continue
-            [ -z "$pkg" ] && continue
+        while IFS= read -r source_line || [[ -n "$source_line" ]]; do
+            if ! debup_sources_parse_line "$source_line"; then
+                [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+                printf '  %s %s\n' "$source_line" "${RED}invalid source entry: ${DEBUP_SOURCE_DETAIL}${NC}"
+                continue
+            fi
+            [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+            pkg="$DEBUP_SOURCE_PACKAGE"; repo="$DEBUP_SOURCE_REPO"
             status="${GREEN}${MSG_STATUS_ACTIVE}${NC}"
             if apt-mark showhold 2>/dev/null | grep -qx "$pkg"; then
                 status="${YELLOW}${MSG_STATUS_PINNED}${NC}"
