@@ -517,8 +517,15 @@ jq_assert '.data.latest_version == "2.72.0" and .data.stars == 25650 and (.data.
 jq_assert '.data.system_architecture == "" or (.data.system_architecture | length > 0)' "info architecture present"
 
 # --- list (tracked fixture) -----------------------------------------------------
+# Cross-engine format fixture: this is the canonical two-field line emitted
+# by the corrected ZYQ writer, consumed here by the Bash implementation.
+cp "$REPO_ROOT/tests/fixtures/sources-list-f1-zyq-output.txt" "$TEST_DIR/etc/debup/sources.list"
+run_json --json list
+[[ "$JSON_RC" -eq 0 ]] || fail "canonical ZYQ-format fixture list exit code"
+jq_assert '.packages | length == 2' "canonical ZYQ-format fixture is readable by Bash"
 # Legacy three-field rows remain readable by Bash; the architecture suffix is
 # ignored for repository lookup and reported as a non-blocking doctor warning.
+printf 'debup|Ruraam/debup|arm64\ntermscp|veeso/termscp|arm64\n' > "$TEST_DIR/etc/debup/sources.list"
 run_json --json list
 [[ "$JSON_RC" -eq 0 ]] || fail "list exit code"
 jq_assert '.packages | length == 2' "list length"
