@@ -533,6 +533,15 @@ jq_assert '.packages[] | select(.package == "termscp") | .state == "update_avail
 jq_assert '.packages[] | select(.package == "debup") | .state == "up_to_date"' "list debup state"
 jq_assert '.packages[] | select(.package == "termscp") | .repo == "veeso/termscp"' "legacy source repo must not contain architecture suffix"
 
+# Malformed non-comment rows must be visible in text and make JSON list incomplete.
+printf 'not-a-valid-source-row\\n' > "$TEST_DIR/etc/debup/sources.list"
+run_text /dev/null list
+grep -q 'invalid source entry' "$OUT_FILE" || fail "text list hid a malformed source entry"
+run_json --json list
+[[ "$JSON_RC" -eq 1 ]] || fail "JSON list did not fail closed on a malformed source entry"
+jq_assert '.complete == false and any(.errors[]; .source == "sources")' "JSON list reports malformed source entries"
+printf 'debup|Ruraam/debup|arm64\\ntermscp|veeso/termscp|arm64\\n' > "$TEST_DIR/etc/debup/sources.list"
+
 # --- updates (dry) ---------------------------------------------------------------
 run_json --json -d update
 [[ "$JSON_RC" -eq 0 ]] || fail "updates exit code"
