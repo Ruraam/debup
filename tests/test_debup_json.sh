@@ -1142,7 +1142,7 @@ FAKE_HELD_PACKAGES=""
 run_json --json plan --cancel "$upgrade_plan_id"
 
 # Reinstalling from another repository moves the tracking entry (text).
-sed -i 's#^termscp|veeso/termscp$#termscp|oldowner/termscp|arm64#' "$TEST_DIR/etc/debup/sources.list"
+sed -i 's#^termscp|veeso/termscp|arm64$#termscp|oldowner/termscp|arm64#' "$TEST_DIR/etc/debup/sources.list"
 run_text /dev/null install veeso/termscp -y
 [[ "$TEXT_RC" -eq 0 ]] || fail "text reinstall from another repo exit code $TEXT_RC"
 grep -q 'Tracking termscp moved from oldowner/termscp to veeso/termscp' "$OUT_FILE" || fail "text reinstall did not report the tracking move"
@@ -1152,7 +1152,7 @@ jq -R -s -c 'split("\n") | map(select(length > 0) | fromjson) | last' "$TEST_DIR
 
 # Same move through the JSON apply, reported in the envelope.
 reset_dpkg_state
-sed -i 's#^termscp|veeso/termscp|arm64$#termscp|oldowner/termscp|arm64#' "$TEST_DIR/etc/debup/sources.list"
+sed -i 's#^termscp|veeso/termscp$#termscp|oldowner/termscp|arm64#' "$TEST_DIR/etc/debup/sources.list"
 run_json --json install veeso/termscp
 json_track_plan="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
 run_json --json install --apply "$json_track_plan"
