@@ -327,24 +327,21 @@ debup_doctor_collect() {
         debup_doctor_add "sources_list" "fail" "sources_unreadable" \
             "$SOURCES_FILE exists but is not a readable regular file"
     else
-        local malformed="" valid_lines=""
-        malformed="$(awk -F'|' '
-            /^[[:space:]]*#/ { next }
-            NF == 0 { next }
-            NF != 2 || $1 !~ /^[a-z0-9][a-z0-9+.-]*$/ || $2 !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/ { bad++ }
-            END { print bad + 0 }
-        ' "$SOURCES_FILE")" || malformed=""
-        valid_lines="$(awk -F'|' '
-            /^[[:space:]]*#/ { next }
-            NF == 0 { next }
-            NF == 2 && $1 ~ /^[a-z0-9][a-z0-9+.-]*$/ && $2 ~ /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/ { n++ }
-            END { print n + 0 }
-        ' "$SOURCES_FILE")" || valid_lines=0
-        if [[ ! "$malformed" =~ ^[0-9]+$ ]]; then
-            debup_doctor_add "sources_list" "fail" "sources_unreadable" "$SOURCES_FILE could not be parsed"
-        elif [[ "$malformed" -gt 0 ]]; then
-            debup_doctor_add "sources_list" "fail" "sources_invalid" \
-                "$malformed malformed line(s) in $SOURCES_FILE"
+        local malformed=0 valid_lines=0 legacy_lines=0 source_line=""
+        while IFS= read -r source_line || [[ -n "$source_line" ]]; do
+            debup_sources_parse_line "$source_line" || {
+                [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+                malformed=$((malformed + 1))
+                continue
+            }
+            [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+            valid_lines=$((valid_lines + 1))
+            [[ "$DEBUP_SOURCE_STATUS" == "legacy" ]] && legacy_lines=$((legacy_lines + 1))
+        done < "$SOURCES_FILE"
+        if [[ "$malformed" -gt 0 ]]; then
+            debup_doctor_add "sources_list" "fail" "sources_invalid" "$malformed malformed line(s) in $SOURCES_FILE"
+        elif [[ "$legacy_lines" -gt 0 ]]; then
+            debup_doctor_add "sources_list" "warn" "sources_legacy_arch" "$valid_lines tracked package(s); $legacy_lines legacy architecture suffix(es) will be normalized on next write"
         else
             debup_doctor_add "sources_list" "ok" "" "$valid_lines tracked package(s), all lines valid"
         fi
