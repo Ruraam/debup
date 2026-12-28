@@ -1,6 +1,6 @@
 # Document status
 
-> **Document status: updated for F1 on `fix/f1-sources-list-format`** (base `08e6c5b`; pending CI) — see [Document status](DOCUMENT-STATUS.md).
+> **Document status: current** (F1 working branch `fix/f1-sources-list-format`, based on `08e6c5b`; pending CI) — see [Document status](DOCUMENT-STATUS.md).
 
 Inventory updated for the F1 working branch on 2026-12-28. Historical entries
 still refer to the audit baseline **debup 5.0.0 at commit `49e465e`**
