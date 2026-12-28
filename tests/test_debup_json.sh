@@ -519,7 +519,7 @@ jq_assert '.data.system_architecture == "" or (.data.system_architecture | lengt
 # --- list (tracked fixture) -----------------------------------------------------
 # Cross-engine format fixture: this is the canonical two-field line emitted
 # by the corrected ZYQ writer, consumed here by the Bash implementation.
-cp "$REPO_ROOT/tests/fixtures/sources-list-f1-zyq-output.txt" "$TEST_DIR/etc/debup/sources.list"
+cp "$ROOT_DIR/tests/fixtures/sources-list-f1-zyq-output.txt" "$TEST_DIR/etc/debup/sources.list"
 run_json --json list
 [[ "$JSON_RC" -eq 0 ]] || fail "canonical ZYQ-format fixture list exit code"
 jq_assert '.packages | length == 2' "canonical ZYQ-format fixture is readable by Bash"
