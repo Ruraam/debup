@@ -1406,7 +1406,7 @@ FAKE_BAD_TAG=1
 run_json --json upgrade
 [[ "$JSON_RC" -eq 1 ]] || fail "incomplete upgrade plan exit code $JSON_RC"
 jq_assert '.complete == false and .plan.complete == false' "incomplete upgrade envelope"
-jq_assert '.plan.subplan_errors | contains("termscp") and contains("ghostpkg") and contains("malformed") and contains("fastfetch")' "incomplete upgrade causes must be named"
+jq_assert '.plan.subplan_errors | contains("termscp") and contains("ghostpkg") and contains("invalid sources entry") and contains("expected package|owner/repo") and contains("fastfetch")' "incomplete upgrade causes must be named"
 incomplete_id="$(tail -n 1 "$OUT_FILE" | jq -r '.plan.transaction_id')"
 apt_before="$(count_lines "$TEST_DIR/apt.log")"
 run_json --json upgrade --apply "$incomplete_id"
