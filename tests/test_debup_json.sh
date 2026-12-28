@@ -534,7 +534,7 @@ jq_assert '.packages[] | select(.package == "debup") | .state == "up_to_date"' "
 jq_assert '.packages[] | select(.package == "termscp") | .repo == "veeso/termscp"' "legacy source repo must not contain architecture suffix"
 
 # Malformed non-comment rows must be visible in text and make JSON list incomplete.
-printf 'not-a-valid-source-row\\n' > "$TEST_DIR/etc/debup/sources.list"
+printf 'not-a-valid-source-row\n' > "$TEST_DIR/etc/debup/sources.list"
 run_text /dev/null list
 grep -q 'invalid source entry' "$OUT_FILE" || fail "text list hid a malformed source entry"
 run_json --json list
