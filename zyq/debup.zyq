@@ -405,7 +405,9 @@ source_for_pkg(pkg) = {
 
 upsert_source(pkg, repo, arch) = {
     ensure_conf()
-    rows = read_sources()|?(get(_, "pkg", "") != pkg)
+    current = read_sources()
+    if len(list(current|?(not get(_, "valid", false)))) > 0 { return false }
+    rows = current|?(get(_, "pkg", "") != pkg)
     new_row = {"pkg": pkg, "repo": repo, "line": "{pkg}|{repo}"}
     all = append(rows, new_row)
     content = join(all|(r)->get(r,"line",""), "\n")
@@ -415,7 +417,9 @@ upsert_source(pkg, repo, arch) = {
 
 remove_source(pkg) = {
     ensure_conf()
-    rows = read_sources()|?(get(_, "pkg", "") != pkg)
+    current = read_sources()
+    if len(list(current|?(not get(_, "valid", false)))) > 0 { return false }
+    rows = current|?(get(_, "pkg", "") != pkg)
     content = join(rows|(r)->get(r,"line",""), "\n")
     write_text(SOURCES_FILE, if content == "" { "" } else { "{content}\n" })
     true
