@@ -585,7 +585,7 @@ run_json --json undo
 run_json --json doctor
 [[ "$JSON_RC" -eq 0 ]] || fail "doctor exit code"
 jq_assert '[.checks[].name] | index("dpkg_audit") != null and index("sources_list") != null and index("catalog") != null and index("history") != null' "doctor checks present"
-jq_assert '.checks[] | select(.name == "sources_list") | .status == "warn" and .code == "sources_legacy_arch" and (.detail | contains("2 legacy architecture suffixes"))' "doctor accepts legacy architecture suffixes without failing"
+jq_assert '.checks[] | select(.name == "sources_list") | .status == "warn" and .code == "sources_legacy_arch" and (.detail | contains("2 legacy architecture suffix(es)"))' "doctor accepts legacy architecture suffixes without failing"
 jq_assert '.checks[] | select(.name == "github_api") | .detail | contains("4999")' "doctor quota detail"
 jq_assert '.checks[] | select(.name == "history") | .detail | contains("apt_purge_failed")' "doctor history failure detail"
 
