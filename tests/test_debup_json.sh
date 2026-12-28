@@ -1126,7 +1126,7 @@ jq_assert '.errors[0].code == "package_held"' "held apply envelope"
 [[ -f "$TEST_DIR/plans/$held_plan_id.json" ]] || fail "held apply deleted the plan"
 FAKE_HELD_PACKAGES=""
 
-printf 'termscp|veeso/termscp\n' >> "$TEST_DIR/etc/debup/sources.list"
+printf 'termscp|veeso/termscp|arm64\n' >> "$TEST_DIR/etc/debup/sources.list"
 FAKE_HELD_PACKAGES="termscp"
 run_json --json upgrade
 [[ "$JSON_RC" -eq 0 ]] || fail "upgrade plan with held package exit code $JSON_RC"
@@ -1142,7 +1142,7 @@ FAKE_HELD_PACKAGES=""
 run_json --json plan --cancel "$upgrade_plan_id"
 
 # Reinstalling from another repository moves the tracking entry (text).
-sed -i 's#^termscp|veeso/termscp|arm64$#termscp|oldowner/termscp|arm64#' "$TEST_DIR/etc/debup/sources.list"
+sed -i 's#^termscp|veeso/termscp$#termscp|oldowner/termscp|arm64#' "$TEST_DIR/etc/debup/sources.list"
 run_text /dev/null install veeso/termscp -y
 [[ "$TEXT_RC" -eq 0 ]] || fail "text reinstall from another repo exit code $TEXT_RC"
 grep -q 'Tracking termscp moved from oldowner/termscp to veeso/termscp' "$OUT_FILE" || fail "text reinstall did not report the tracking move"
