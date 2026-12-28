@@ -482,9 +482,9 @@ debup_sources_normalize_file() {
     local input="$1" output="$2" line="" rc=0
     : > "$output" || return 1
     while IFS= read -r line || [[ -n "$line" ]]; do
-        debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue; rc=1; continue; }
-        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
-        printf '%s|%s\\n' "$DEBUP_SOURCE_PACKAGE" "$DEBUP_SOURCE_REPO" >> "$output" || return 1
+        debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\\n' "$line" >> "$output"; continue; }; rc=1; continue; }
+        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\\n' "$line" >> "$output"; continue; }
+        printf '%s|%s\n' "$DEBUP_SOURCE_PACKAGE" "$DEBUP_SOURCE_REPO" >> "$output" || return 1
     done < "$input"
     return "$rc"
 }
