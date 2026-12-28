@@ -1008,6 +1008,7 @@ cmd_stats() = {
 
 cmd_doctor() = {
     issues = []
+    warnings = []
     if not is_file("/usr/bin/dpkg") { issues = append(issues, "dpkg not found") }
     if not is_file("/usr/bin/apt-get") { issues = append(issues, "apt-get not found") }
     if not is_file("/usr/bin/curl") { issues = append(issues, "curl not found") }
@@ -1028,9 +1029,9 @@ cmd_doctor() = {
     bad_n = len(list(bad))
     if bad_n > 0 { issues = append(issues, "sources.list has {str(bad_n)} invalid entries") }
     legacy_n = len(list(rows|?(get(_, "legacy", false))))
-    if legacy_n > 0 { issues = append(issues, "sources.list has {str(legacy_n)} legacy architecture suffix(es); next write normalizes them") }
+    if legacy_n > 0 { warnings = append(warnings, "sources.list has {str(legacy_n)} legacy architecture suffix(es); next write normalizes them") }
     if JSON_MODE {
-        emit_json({"schema": SCHEMA, "command": "doctor", "ok": len(issues) == 0, "issues": issues, "tracked": len(rows), "complete": true, "errors": []})
+        emit_json({"schema": SCHEMA, "command": "doctor", "ok": len(issues) == 0, "issues": issues, "warnings": warnings, "tracked": len(rows), "complete": true, "errors": []})
         return if len(issues) == 0 { 0 } else { 1 }
     }
     say("{C_BOLD}debup doctor{C_NC}")
@@ -1038,7 +1039,8 @@ cmd_doctor() = {
     else {
         i: issues { say("  {C_RED}✖{C_NC} {i}") }
     }
-    0
+    w: warnings { say("  {C_YELLOW}⚠{C_NC} {w}") }
+    if len(issues) == 0 { 0 } else { 1 }
 }
 
 cmd_history() = {
