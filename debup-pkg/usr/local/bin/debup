@@ -360,6 +360,14 @@ atomic_replace_sources() {
         echo -e "${RED}✖ Source-list staging file is missing.${NC}" >&2
         return 1
     fi
+    local normalized_file=""
+    normalized_file="$(mktemp "${TEMP_DIR}/debup-sources-normalized.XXXXXX")" || return 1
+    if ! debup_sources_normalize_file "$content_file" "$normalized_file"; then
+        rm -f -- "$normalized_file"
+        echo -e "${RED}✖ Refusing to write an invalid source list.${NC}" >&2
+        return 1
+    fi
+    content_file="$normalized_file"
 
     destination_tmp=$($ELEVATE mktemp "${CONF_DIR}/.sources.list.XXXXXX") || {
         echo -e "${RED}✖ Failed to create a temporary source-list file.${NC}" >&2
