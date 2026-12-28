@@ -489,6 +489,47 @@ debup_sources_normalize_file() {
     return "$rc"
 }
 
+debup_sources_find_repo() {
+    local wanted="$1" file="$2" line=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue; return 2; }
+        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+        if [[ "$DEBUP_SOURCE_PACKAGE" == "$wanted" ]]; then
+            printf '%s' "$DEBUP_SOURCE_REPO"
+            return 0
+        fi
+    done < "$file"
+    return 1
+}
+debup_sources_has_package() {
+    local repo=""
+    repo="$(debup_sources_find_repo "$1" "$2")"
+    local rc=$?
+    [[ "$rc" -eq 0 && -n "$repo" ]]
+}
+debup_sources_rewrite() {
+    local input="$1" output="$2" wanted="$3" replacement="${4:-}" line=""
+    : > "$output" || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\\n' "$line" >> "$output"; continue; }; return 1; }
+        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && { printf '%s\\n' "$line" >> "$output"; continue; }
+        [[ "$DEBUP_SOURCE_PACKAGE" == "$wanted" ]] || { printf '%s|%s\\n' "$DEBUP_SOURCE_PACKAGE" "$DEBUP_SOURCE_REPO" >> "$output"; continue; }
+        [[ -n "$replacement" ]] && printf '%s|%s\\n' "$DEBUP_SOURCE_PACKAGE" "$replacement" >> "$output"
+    done < "$input"
+}
+debup_sources_summary() {
+    DEBUP_SOURCES_COUNT=0
+    DEBUP_SOURCES_NAMES=""
+    local file="$1" line="" name=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        debup_sources_parse_line "$line" || { [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue; return 1; }
+        [[ "$DEBUP_SOURCE_STATUS" == "skip" ]] && continue
+        DEBUP_SOURCES_COUNT=$((DEBUP_SOURCES_COUNT + 1))
+        name="$DEBUP_SOURCE_PACKAGE"
+        if [[ -z "$DEBUP_SOURCES_NAMES" ]]; then DEBUP_SOURCES_NAMES="$name"; else DEBUP_SOURCES_NAMES+=", $name"; fi
+    done < "$file"
+}
+
 run_apt_styled() {
     local status=0
     $ELEVATE env DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 apt-get \
