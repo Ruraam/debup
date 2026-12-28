@@ -392,8 +392,9 @@ read_sources() = {
         parts = split(line, "|")
         pkg = if len(parts) > 0 { trim(parts[0]) } else { "" }
         repo = if len(parts) > 1 { trim(parts[1]) } else { "" }
-        arch = if len(parts) > 2 { trim(parts[2]) } else { "" }
-        ({"pkg": pkg, "repo": repo, "arch": arch, "line": line})
+        legacy = len(parts) == 3 and trim(parts[2]) != ""
+        valid = (len(parts) == 2 or legacy) and pkg != "" and repo != "" and not contains(repo, "|")
+        ({"pkg": pkg, "repo": repo, "legacy": legacy, "valid": valid, "line": "{pkg}|{repo}"})
     }))|?(get(_, "pkg", "") != "")
 }
 
@@ -405,7 +406,7 @@ source_for_pkg(pkg) = {
 upsert_source(pkg, repo, arch) = {
     ensure_conf()
     rows = read_sources()|?(get(_, "pkg", "") != pkg)
-    new_row = {"pkg": pkg, "repo": repo, "arch": arch, "line": "{pkg}|{repo}|{arch}"}
+    new_row = {"pkg": pkg, "repo": repo, "line": "{pkg}|{repo}"}
     all = append(rows, new_row)
     content = join(all|(r)->get(r,"line",""), "\n")
     write_text(SOURCES_FILE, if content == "" { "" } else { "{content}\n" })
@@ -970,11 +971,9 @@ cmd_list() = {
     r: rows {
         pkg = get(r, "pkg", "")
         repo = get(r, "repo", "")
-        arch = get(r, "arch", "")
         ver = dpkg_installed_version(pkg)
-        status = if ver == "" or ver == none { "{C_RED}not installed{C_NC}" } else { "{C_GREEN}{ver}{C_NC}" }
-        arch_s = if arch == "" { "" } else { " [{arch}]" }
-        say("  - {C_CYAN}{pkg}{C_NC}  {repo}{arch_s}  {status}")
+        status = if not get(r, "valid", false) { "{C_RED}invalid source entry{C_NC}" } else if ver == "" or ver == none { "{C_RED}not installed{C_NC}" } else { "{C_GREEN}{ver}{C_NC}" }
+        say("  - {C_CYAN}{pkg}{C_NC}  {repo}  {status}")
     }
     0
 }
@@ -1021,9 +1020,11 @@ cmd_doctor() = {
     if is_dir(LOCK_DIR) { issues = append(issues, "lock directory exists: {LOCK_DIR} (stale lock?)") }
     # sources parse
     rows = read_sources()
-    bad = rows|?((get(_, "pkg", "") == "") or (get(_, "repo", "") == ""))
+    bad = rows|?((not get(_, "valid", false)))
     bad_n = len(list(bad))
     if bad_n > 0 { issues = append(issues, "sources.list has {str(bad_n)} invalid entries") }
+    legacy_n = len(list(rows|?(get(_, "legacy", false))))
+    if legacy_n > 0 { issues = append(issues, "sources.list has {str(legacy_n)} legacy architecture suffix(es); next write normalizes them") }
     if JSON_MODE {
         emit_json({"schema": SCHEMA, "command": "doctor", "ok": len(issues) == 0, "issues": issues, "tracked": len(rows), "complete": true, "errors": []})
         return if len(issues) == 0 { 0 } else { 1 }
