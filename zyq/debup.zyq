@@ -393,7 +393,7 @@ read_sources() = {
         pkg = if len(parts) > 0 { trim(parts[0]) } else { "" }
         repo = if len(parts) > 1 { trim(parts[1]) } else { "" }
         legacy = len(parts) == 3 and trim(parts[2]) != ""
-        valid = (len(parts) == 2 or legacy) and pkg != "" and repo != "" and not contains(repo, "|")
+        valid = (len(parts) == 2 or legacy) and pkg != "" and repo != ""
         ({"pkg": pkg, "repo": repo, "legacy": legacy, "valid": valid, "line": "{pkg}|{repo}"})
     }))|?(get(_, "pkg", "") != "")
 }
